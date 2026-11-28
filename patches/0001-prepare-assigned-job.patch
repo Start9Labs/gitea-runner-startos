@@ -16,7 +16,7 @@ index 00000000..dd766294
 +
 +Never derive this command from workflow contents. Registration and Docker client private keys belong to the controller, not the guest seed or a workflow bind mount. An external VM supervisor must stop the guest and release its resources on success, failure and cancellation; the successful-task-only post-task script is not sufficient for that cleanup.
 diff --git a/internal/app/cmd/daemon.go b/internal/app/cmd/daemon.go
-index 937435ba..b6ff0afb 100644
+index 7313a2b7..4bc7f623 100644
 --- a/internal/app/cmd/daemon.go
 +++ b/internal/app/cmd/daemon.go
 @@ -112,8 +112,9 @@ func runDaemon(ctx context.Context, daemArgs *daemonArgs, configFile *string) fu
@@ -126,10 +126,10 @@ index 00000000..0d530cce
 +	})
 +}
 diff --git a/internal/app/run/runner.go b/internal/app/run/runner.go
-index 85a0a697..ce7fd1f1 100644
+index 3c460905..ccd6e516 100644
 --- a/internal/app/run/runner.go
 +++ b/internal/app/run/runner.go
-@@ -162,6 +162,9 @@ var removeOrphanKubernetesResources = container.RemoveOrphanKubernetesResources
+@@ -165,6 +165,9 @@ const orphanDockerResourceAge = 10 * time.Minute // spares the network and volum
  // throttles invocations to runner.idle_cleanup_interval so the impact on
  // poll cadence is bounded even when the workdir root is large.
  func (r *Runner) OnIdle(ctx context.Context) {
@@ -139,7 +139,7 @@ index 85a0a697..ce7fd1f1 100644
  	if !r.shouldRunIdleCleanup() {
  		return
  	}
-@@ -474,6 +477,19 @@ func (r *Runner) run(ctx context.Context, task *runnerv1.Task, reporter *report.
+@@ -476,6 +479,19 @@ func (r *Runner) run(ctx context.Context, task *runnerv1.Task, reporter *report.
  	reporter.ResetSteps(job.Steps)
  	telemetry.SetJobName(ctx, cmp.Or(job.Name, jobID))
  
@@ -160,7 +160,7 @@ index 85a0a697..ce7fd1f1 100644
  	envs := r.cloneEnvs()
  
 diff --git a/internal/pkg/config/config.example.yaml b/internal/pkg/config/config.example.yaml
-index 5a90db19..099b1d77 100644
+index c81c3015..6866fc54 100644
 --- a/internal/pkg/config/config.example.yaml
 +++ b/internal/pkg/config/config.example.yaml
 @@ -18,6 +18,8 @@ log:
@@ -173,14 +173,14 @@ index 5a90db19..099b1d77 100644
    #file: .runner
    # Execute how many tasks concurrently at the same time.
 diff --git a/internal/pkg/config/config.go b/internal/pkg/config/config.go
-index c6a8f06d..ae57fc8d 100644
+index 6c7dfb7e..86262727 100644
 --- a/internal/pkg/config/config.go
 +++ b/internal/pkg/config/config.go
-@@ -58,6 +58,7 @@ type LogJob struct {
+@@ -63,6 +63,7 @@ type LogJob struct {
  
  // Runner represents the configuration for the runner.
  type Runner struct {
-+	BeforeJob             []string          `yaml:"before_job"`               // Trusted host command after assignment, before execution-environment access.
- 	File                  string            `yaml:"file"`                     // File specifies the file path for the runner.
- 	Capacity              int               `yaml:"capacity"`                 // Capacity specifies the capacity of the runner.
- 	Envs                  map[string]string `yaml:"envs"`                     // Envs stores environment variables for the runner.
++	BeforeJob             []string            `yaml:"before_job"`               // Trusted host command after assignment, before execution-environment access.
+ 	File                  string              `yaml:"file"`                     // File specifies the file path for the runner.
+ 	Capacity              int                 `yaml:"capacity"`                 // Capacity specifies the capacity of the runner.
+ 	Envs                  map[string]string   `yaml:"envs"`                     // Envs stores environment variables for the runner.

@@ -1,0 +1,46 @@
+Subject: [PATCH] Preserve runner options in direct Docker steps
+
+Retire when all Docker action forms inherit trusted runner container options.
+
+diff --git a/act/runner/action.go b/act/runner/action.go
+--- a/act/runner/action.go
++++ b/act/runner/action.go
+@@ -290,3 +290,3 @@
+ 	}
+-	containerInput := stepContainerInput(ctx, step, image, cmd, entrypoint, rc.Config.ContainerOptions)
++	containerInput := stepContainerInput(ctx, step, image, cmd, entrypoint)
+ 	stepContainer := ContainerNewContainer(containerInput)
+@@ -389,3 +389,3 @@
+ 
+-func stepContainerInput(ctx context.Context, step step, image string, cmd, entrypoint []string, runnerOptions string) *container.NewContainerInput {
++func stepContainerInput(ctx context.Context, step step, image string, cmd, entrypoint []string) *container.NewContainerInput {
+ 	rc := step.getRunContext()
+@@ -422,3 +422,3 @@
+ 		Platform:      rc.dockerImagePlatform(),
+-		RunnerOptions: runnerOptions,
++		RunnerOptions: rc.Config.ContainerOptions,
+ 		AutoRemove:    true,
+diff --git a/act/runner/step_docker.go b/act/runner/step_docker.go
+--- a/act/runner/step_docker.go
++++ b/act/runner/step_docker.go
+@@ -68,3 +68,3 @@
+ 	}
+-	input := stepContainerInput(ctx, sd, strings.TrimPrefix(sd.Step.Uses, "docker://"), cmd, entrypoint, "")
++	input := stepContainerInput(ctx, sd, strings.TrimPrefix(sd.Step.Uses, "docker://"), cmd, entrypoint)
+ 	return rc.runStepContainer(ctx, ContainerNewContainer(input), nil, rc.Config.ForcePull)
+diff --git a/act/runner/step_docker_test.go b/act/runner/step_docker_test.go
+--- a/act/runner/step_docker_test.go
++++ b/act/runner/step_docker_test.go
+@@ -40,2 +40,3 @@
+ 				PresetGitHubContext: &model.GithubContext{},
++				ContainerOptions:    "--add-host forge.local:10.0.3.1",
+ 				Secrets: map[string]string{
+@@ -72,2 +73,3 @@
+ 	assert.Equal(t, "node:14", input.Image)
++	assert.Equal(t, sd.RunContext.Config.ContainerOptions, input.RunnerOptions)
+ 	assert.Equal(t, []string{"identity::"}, input.Cmd)
+@@ -108,3 +110,3 @@
+ 			}
+-			input := stepContainerInput(t.Context(), step, "alpine", nil, nil, "")
++			input := stepContainerInput(t.Context(), step, "alpine", nil, nil)
+ 			assert.Equal(t, test.network, input.NetworkMode)

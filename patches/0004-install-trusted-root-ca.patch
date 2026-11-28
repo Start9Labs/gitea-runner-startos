@@ -3,10 +3,10 @@ Subject: [PATCH] Install CA-only system and Node trust before actions
 Retire when upstream supports public root installation before actions with no private-key propagation.
 
 diff --git a/act/runner/run_context.go b/act/runner/run_context.go
-index 37dd629d..0e448e02 100644
+index 24bd09fd..dabf8578 100644
 --- a/act/runner/run_context.go
 +++ b/act/runner/run_context.go
-@@ -499,6 +499,7 @@ func (rc *RunContext) startKubernetesPod() common.Executor {
+@@ -583,6 +583,7 @@ func (rc *RunContext) startKubernetesPod() common.Executor {
  			rc.JobContainer.Create(nil, nil),
  			rc.startServiceContainers(),
  			rc.JobContainer.Start(false),
@@ -14,7 +14,7 @@ index 37dd629d..0e448e02 100644
  			func(ctx context.Context) error { rc.setRunnerContextEnv(ctx); return nil },
  			rc.captureJobContainerInfo(),
  			rc.copyWorkflowFiles(),
-@@ -620,7 +621,8 @@ func (rc *RunContext) startJobContainer() common.Executor {
+@@ -707,6 +708,7 @@ func (rc *RunContext) startJobContainer() common.Executor {
  			func(ctx context.Context) error { return rc.createJobVolumes(ctx, containerInput.Mounts) },
  			rc.JobContainer.Create(rc.Config.ContainerCapAdd, rc.Config.ContainerCapDrop),
  			rc.JobContainer.Start(false),
@@ -22,12 +22,11 @@ index 37dd629d..0e448e02 100644
  			func(context.Context) error { rc.taskWorkspace = taskWorkspace; return nil },
  			rc.captureJobContainerInfo(),
  			rc.copyWorkflowFiles(),
- 			rc.waitForServiceContainers(),
 diff --git a/act/runner/runner.go b/act/runner/runner.go
-index ec2cb9bc..13a16564 100644
+index f3ae5699..ade6d6d5 100644
 --- a/act/runner/runner.go
 +++ b/act/runner/runner.go
-@@ -29,6 +29,7 @@ import (
+@@ -30,6 +30,7 @@ import (
  type Config struct {
  	Actor                         string                                        // the user that triggered the event
  	Workdir                       string                                        // path to working directory
@@ -248,10 +247,10 @@ index 00000000..ae72dc04
 +	require.ErrorIs(t, rc.installTrustedRootCA()(t.Context()), job.failure)
 +}
 diff --git a/internal/app/run/runner.go b/internal/app/run/runner.go
-index 28287f49..b08b1a36 100644
+index 19323a89..2a8ba655 100644
 --- a/internal/app/run/runner.go
 +++ b/internal/app/run/runner.go
-@@ -492,6 +492,13 @@ func (r *Runner) run(ctx context.Context, task *runnerv1.Task, reporter *report.
+@@ -494,6 +494,13 @@ func (r *Runner) run(ctx context.Context, task *runnerv1.Task, reporter *report.
  
  	taskContext := task.Context.Fields
  	envs := r.cloneEnvs()
@@ -265,7 +264,7 @@ index 28287f49..b08b1a36 100644
  
  	// act asks for the platform once per step, so resolve the fallback at most once per task.
  	fallbackPlatform := sync.OnceValue(func() string { return r.fallbackPlatform(ctx) })
-@@ -606,6 +613,7 @@ func (r *Runner) run(ctx context.Context, task *runnerv1.Task, reporter *report.
+@@ -616,6 +623,7 @@ func (r *Runner) run(ctx context.Context, task *runnerv1.Task, reporter *report.
  
  
  	runnerConfig := &runner.Config{

@@ -3,10 +3,10 @@ Subject: [PATCH] Confine host action reads and writes to their repository
 Retire when upstream confines metadata, synthetic files, compatibility bundles and Docker build inputs.
 
 diff --git a/act/container/docker_build.go b/act/container/docker_build.go
-index 8dcb3137..e6d71ab9 100644
+index f97836b9..be568758 100644
 --- a/act/container/docker_build.go
 +++ b/act/container/docker_build.go
-@@ -87,14 +87,19 @@ func createBuildContext(ctx context.Context, contextDir, relDockerfile string) (
+@@ -178,14 +178,19 @@ func createBuildContext(ctx context.Context, contextDir, relDockerfile string) (
  	// And canonicalize dockerfile name to a platform-independent one
  	relDockerfile = filepath.ToSlash(relDockerfile)
  
@@ -85,27 +85,29 @@ index 00000000..180f7d80
 +	}
 +}
 diff --git a/act/runner/action.go b/act/runner/action.go
-index b7d3e834..042f529f 100644
+index bf6152cf..aa280b8b 100644
 --- a/act/runner/action.go
 +++ b/act/runner/action.go
-@@ -310,6 +310,17 @@ func execAsDocker(ctx context.Context, step actionStep, actionName, actionDir, b
- 	} else {
- 		image = rc.dockerActionImage(ctx, step, actionName, localAction)
- 		contextDir, fileName := filepath.Split(filepath.Join(basedir, action.Runs.Image))
-+		if !localAction {
-+			actionPath, err := filepath.Rel(actionDir, basedir)
-+			if err != nil {
-+				return err
-+			}
-+			directory, filename, err := remoteActionBuildContext(actionDir, actionPath, action.Runs.Image)
-+			if err != nil {
-+				return err
-+			}
-+			contextDir, fileName = directory, filename
+@@ -303,10 +303,17 @@ func execAsDocker(ctx context.Context, step actionStep, stage stepStage, inputs
+ 		common.Logger(ctx).Debugf("image '%s' for architecture '%s' already exists", image, platform)
+ 		return rc.runStepContainer(ctx, stepContainer, nil, false)
+ 	}
++	contextDir, filename := filepath.Split(filepath.Join(buildDir, action.Runs.Image))
+ 	if isRemote {
+-		buildDir = path.Join(remote.actionDir, remote.remoteAction.Path)
++		actionPath, err := filepath.Rel(remote.actionDir, path.Join(remote.actionDir, remote.remoteAction.Path))
++		if err != nil {
++			return err
 +		}
- 
- 		anyArchExists, err := ContainerImageExistsLocally(ctx, image, "any")
- 		if err != nil {
++		contextDir, filename, err = remoteActionBuildContext(remote.actionDir, actionPath, action.Runs.Image)
++		if err != nil {
++			return err
++		}
+ 	}
+-	contextDir, filename := filepath.Split(filepath.Join(buildDir, action.Runs.Image))
+ 	common.Logger(ctx).Debugf("image '%s' for architecture '%s' will be built from context '%s'", image, platform, contextDir)
+ 	buildImage := common.Executor(func(ctx context.Context) error {
+ 		input := container.NewDockerBuildExecutorInput{
 diff --git a/act/runner/action_source.go b/act/runner/action_source.go
 new file mode 100644
 index 00000000..7b400668
@@ -317,26 +319,17 @@ index 00000000..97a65bdd
 +	require.Equal(t, gateTSC, string(contents))
 +}
 diff --git a/act/runner/action_test.go b/act/runner/action_test.go
-index 1f919492..c015807e 100644
+index ddddfc33..ba001aa1 100644
 --- a/act/runner/action_test.go
 +++ b/act/runner/action_test.go
-@@ -399,6 +399,7 @@ func TestMaybeCopyToActionDirHoldsCloneLock(t *testing.T) {
- 
- func TestExecAsDockerHoldsCloneLockForRemoteUncached(t *testing.T) {
- 	actionDir := t.TempDir()
-+	require.NoError(t, os.WriteFile(filepath.Join(actionDir, "Dockerfile"), []byte("FROM scratch\n"), 0o600))
- 
- 	unlock, err := git.AcquireCloneLock(t.Context(), actionDir)
- 	require.NoError(t, err)
-@@ -557,6 +558,8 @@ func TestExecAsDockerImageChecks(t *testing.T) {
- 				env:    map[string]string{},
- 			}
- 			dir := filepath.Join(actionRoot, testcase.name)
-+			require.NoError(t, os.MkdirAll(dir, 0o755))
-+			require.NoError(t, os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte("FROM scratch\n"), 0o600))
- 			require.NoError(t, execAsDocker(t.Context(), step, "action", dir, dir, false, stepStageMain))
- 			assert.Equal(t, testcase.wantChecks, checks)
- 			assert.Equal(t, testcase.wantBuild, built)
+@@ -311,6 +311,7 @@ func TestExecAsDockerImageChecks(t *testing.T) {
+ 	} {
+ 		t.Run(testcase.name, func(t *testing.T) {
+ 			actionDir := t.TempDir()
++			require.NoError(t, os.WriteFile(filepath.Join(actionDir, "Dockerfile"), []byte("FROM scratch\n"), 0o600))
+ 			ContainerImageExistsLocally = func(_ctx context.Context, _image, platform string) (bool, error) {
+ 				assert.Equal(t, testcase.wantPlatform, platform)
+ 				return testcase.exists, nil
 diff --git a/act/runner/patch_actions.go b/act/runner/patch_actions.go
 index f0b474ab..93666402 100644
 --- a/act/runner/patch_actions.go
@@ -381,10 +374,10 @@ index f0b474ab..93666402 100644
  		return nil, 0, err
  	}
 diff --git a/act/runner/patch_actions_test.go b/act/runner/patch_actions_test.go
-index 9ca93b77..42a90943 100644
+index fc8c86d1..a90a8b67 100644
 --- a/act/runner/patch_actions_test.go
 +++ b/act/runner/patch_actions_test.go
-@@ -191,19 +191,26 @@ func TestPatchedBundleSurvivesInsideAStringLiteral(t *testing.T) {
+@@ -192,19 +192,26 @@ func TestPatchedBundleSurvivesInsideAStringLiteral(t *testing.T) {
  // A bundle an older runner left patched in the shared copy is copied as it is.
  func TestPatchedScriptIsIdempotent(t *testing.T) {
  	script := bundleFile(t, gateTSC)
@@ -415,7 +408,7 @@ index 9ca93b77..42a90943 100644
  	assert.Nil(t, patched)
  }
 diff --git a/act/runner/step_action_local.go b/act/runner/step_action_local.go
-index 0fde48c3..e199e299 100644
+index b3508833..edb624fa 100644
 --- a/act/runner/step_action_local.go
 +++ b/act/runner/step_action_local.go
 @@ -16,6 +16,7 @@ import (
@@ -445,7 +438,7 @@ index 0fde48c3..e199e299 100644
  			return err
  		}
 diff --git a/act/runner/step_action_local_test.go b/act/runner/step_action_local_test.go
-index 6754fc7c..331dc419 100644
+index dc3c46b7..e2a534b7 100644
 --- a/act/runner/step_action_local_test.go
 +++ b/act/runner/step_action_local_test.go
 @@ -8,11 +8,13 @@ import (
@@ -481,7 +474,7 @@ index 6754fc7c..331dc419 100644
  				Env:     testCheckoutEnv(),
  			},
  			Run: &model.Run{
-@@ -84,12 +89,18 @@ func TestStepActionLocalTest(t *testing.T) {
+@@ -84,8 +89,14 @@ func TestStepActionLocalTest(t *testing.T) {
  	require.NoError(t, sal.Step.Env.Encode(map[string]string{"STEP_VALUE": "step", "GITHUB_ACTION_REPOSITORY": "forged/repo", "GITHUB_ACTION_REF": "forged-ref"}))
  	require.NoError(t, sal.Step.RawWith.Encode(map[string]string{"identity": "${{ github.action_repository }}|${{ github.action_ref }}"}))
  
@@ -498,11 +491,6 @@ index 6754fc7c..331dc419 100644
  
  	expectStepFileCommands(t, cm)
  
--	salm.On("runAction", sal, filepath.Clean("/tmp/path/to/action"), (*remoteAction)(nil)).Return(func(ctx context.Context) error {
-+	salm.On("runAction", sal, actionDir, (*remoteAction)(nil)).Return(func(ctx context.Context) error {
- 		sal.RunContext.setOutput(ctx, map[string]string{"name": "value"}, "ran")
- 		return nil
- 	})
 @@ -106,6 +117,7 @@ func TestStepActionLocalTest(t *testing.T) {
  	assert.Equal(t, "other/action", sal.RunContext.Env["GITHUB_ACTION_REPOSITORY"])
  	assert.Equal(t, "v1", sal.RunContext.Env["GITHUB_ACTION_REF"])
@@ -512,10 +500,10 @@ index 6754fc7c..331dc419 100644
  	salm.AssertExpectations(t)
  }
 diff --git a/act/runner/step_action_remote.go b/act/runner/step_action_remote.go
-index 31ded4ca..0627a161 100644
+index 1860ccae..d895a3ae 100644
 --- a/act/runner/step_action_remote.go
 +++ b/act/runner/step_action_remote.go
-@@ -120,12 +120,24 @@ func (sar *stepActionRemote) prepareActionExecutor() common.Executor {
+@@ -118,12 +118,24 @@ func (sar *stepActionRemote) prepareActionExecutor() common.Executor {
  		}
  		defer unlock()
  
@@ -543,7 +531,7 @@ index 31ded4ca..0627a161 100644
  		return err
  	}
 diff --git a/act/runner/step_action_remote_test.go b/act/runner/step_action_remote_test.go
-index ea0197c1..40939cfc 100644
+index 843b874d..19f0f169 100644
 --- a/act/runner/step_action_remote_test.go
 +++ b/act/runner/step_action_remote_test.go
 @@ -28,7 +28,13 @@ import (
