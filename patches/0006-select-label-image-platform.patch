@@ -52,7 +52,7 @@ new file mode 100644
 index 00000000..f7b76f6d
 --- /dev/null
 +++ b/act/runner/image_platform_test.go
-@@ -0,0 +1,40 @@
+@@ -0,0 +1,44 @@
 +// Copyright 2026 The Gitea Authors. All rights reserved.
 +// SPDX-License-Identifier: MIT
 +
@@ -83,6 +83,10 @@ index 00000000..f7b76f6d
 +	rc.ExprEval = rc.NewExpressionEvaluator(t.Context())
 +	require.NoError(t, rc.resolvePlatformImage(t.Context()))
 +	require.Equal(t, "linux/arm64", rc.dockerImagePlatform())
++	composite := newCompositeRunContext(t.Context(), rc, &stepActionLocal{env: map[string]string{}}, "", nil)
++	nested := newCompositeRunContext(t.Context(), composite, &stepActionLocal{env: map[string]string{}}, "", nil)
++	require.Equal(t, "linux/arm64", composite.dockerImagePlatform())
++	require.Equal(t, "linux/arm64", nested.dockerImagePlatform())
 +	inputs, err := rc.jobServices(t.Context(), "network")
 +	require.NoError(t, err)
 +	require.Equal(t, "linux/arm64", inputs["database"].Platform)
@@ -121,7 +125,7 @@ index dabf8578..c427298a 100644
  
 +func (rc *RunContext) dockerImagePlatform() string {
 +	if pick := rc.Config.DockerImagePlatformPicker; pick != nil {
-+		if platform := pick(rc.runsOn); platform != "" {
++		if platform := pick(rc.topLevelRunContext().runsOn); platform != "" {
 +			return platform
 +		}
 +	}
@@ -155,7 +159,7 @@ index 00000000..2632849a
 +
 +Action downloads use a fresh private task directory, removed when execution returns. Shared Git clones and abandoned Git index locks are not reused or deleted. Remote metadata, generated fallback files and compatibility bundle edits use an opened repository root. Dockerfiles and build contexts must remain within that repository; `.dockerignore` must remain within its context. Local generated action files are copied through the container API instead of written to the controller.
 +
-+Docker labels may append `?platform=linux/arm64` or another Docker platform. The image reference excludes the query. Platform selection evaluates each expanded job's `runs-on`, applies to job/service/action containers and image builds, and survives reusable workflow configuration copies. Without a matching label platform, the existing runner-wide architecture remains the fallback. Installing binfmt alone does not select a platform.
++Docker labels may append `?platform=linux/arm64` or another Docker platform. The image reference excludes the query. Platform selection evaluates each expanded job's `runs-on`, applies to job/service/action containers and image builds, including nested composite steps, and survives reusable workflow configuration copies. Without a matching label platform, the existing runner-wide architecture remains the fallback. Installing binfmt alone does not select a platform. Both metadata-based Docker actions and direct `docker://` steps inherit runner container options, including local host aliases.
 +
 +`RUNNER_ROOT_CA` optionally names an operator-owned public CA PEM bundle on the controller. Private keys, non-CA certificates, malformed PEM and extra data are rejected. The public certificate is copied into the job's system trust and shared action volume, and the supported system CA updater runs as user 0 before workflow actions. Node receives `NODE_EXTRA_CA_CERTS` for the shared public certificate. Custom Docker-action and service images still own their system trust stores.
 +

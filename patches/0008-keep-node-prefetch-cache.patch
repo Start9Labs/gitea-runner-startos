@@ -1,0 +1,74 @@
+Subject: [PATCH] Keep prefetched Node binaries outside private action sources
+
+Retire when Node provisioning has a persistent binary cache separate from task action sources.
+
+diff --git a/act/runner/runner.go b/act/runner/runner.go
+--- a/act/runner/runner.go
++++ b/act/runner/runner.go
+@@ -33,2 +33,3 @@
+ 	ActionCacheDir                string                                        // path used for caching action contents
++	NodeCacheDir                  string                                        // downloaded Node binaries; defaults to the action cache node directory
+ 	ActionOfflineMode             bool                                          // when offline, use cached action contents
+diff --git a/act/runner/node.go b/act/runner/node.go
+--- a/act/runner/node.go
++++ b/act/runner/node.go
+@@ -117,7 +117,7 @@
+ 	if rc.Config.NoNodeDownload || common.Dryrun(ctx) || !host && !seeds && !extracts {
+ 		return "node"
+ 	}
+-	cache, dir := filepath.Join(rc.ActionCacheDir(), "node"), path.Join(rc.JobContainer.GetActPath(), "node")
++	cache, dir := rc.nodeCacheDir(), path.Join(rc.JobContainer.GetActPath(), "node")
+ 	reason := errors.New("no build matches the job's platform")
+ 	for _, build := range nodeBuildsFor(rc.Config.NodeVersion) {
+ 		if !rc.nodeFits(ctx, host, build) {
+@@ -173,6 +173,10 @@
+ 	logging.Infof("%s: the runner's Node.js is unavailable: %v", rc, reason) // the job log gets no reason, it may hold host paths
+ 	common.Logger(ctx).Infof("JavaScript actions use the node on PATH, the runner's Node.js is unavailable")
+ 	return "node"
++}
++
++func (rc *RunContext) nodeCacheDir() string {
++	return cmp.Or(rc.Config.NodeCacheDir, filepath.Join(rc.ActionCacheDir(), "node"))
+ }
+ 
+ func (rc *RunContext) nodeFits(ctx context.Context, host bool, build nodeBuild) bool {
+diff --git a/act/runner/node_test.go b/act/runner/node_test.go
+--- a/act/runner/node_test.go
++++ b/act/runner/node_test.go
+@@ -28,6 +28,21 @@
+ type tarCopyingContainer struct{ containerMock }
+ 
+ func (*tarCopyingContainer) ExtractTarGz(_destPath, _archive string) common.Executor { return nil }
++
++func TestNodeCacheIndependentOfActionSources(t *testing.T) {
++	persistent := t.TempDir()
++	binary := filepath.Join(persistent, "cached-node")
++	require.NoError(t, os.WriteFile(binary, []byte("prefetched binary"), 0o600))
++	for range 2 {
++		actions := t.TempDir()
++		rc := &RunContext{Config: &Config{ActionCacheDir: actions}}
++		require.Equal(t, filepath.Join(actions, "node"), rc.nodeCacheDir())
++		rc.Config.NodeCacheDir = persistent
++		require.Equal(t, persistent, rc.nodeCacheDir())
++		require.NoError(t, os.RemoveAll(actions))
++		require.FileExists(t, binary)
++	}
++}
+ 
+ func TestNodeUsesPATHWhenDisabledOrUnsupported(t *testing.T) {
+ 	noLoader := &tarCopyingContainer{}
+diff --git a/internal/app/run/runner.go b/internal/app/run/runner.go
+--- a/internal/app/run/runner.go
++++ b/internal/app/run/runner.go
+@@ -596,2 +596,3 @@
+ 		ActionCacheDir:    actionCacheDir,
++		NodeCacheDir:      filepath.Join(filepath.FromSlash(r.cfg.Host.WorkdirParent), "node"),
+ 		AllocatePTY:       r.cfg.Runner.AllocatePTY,
+diff --git a/docs/assigned-task-isolation.md b/docs/assigned-task-isolation.md
+--- a/docs/assigned-task-isolation.md
++++ b/docs/assigned-task-isolation.md
+@@ -4,3 +4,3 @@
+ 
+-Action downloads use a fresh private task directory, removed when execution returns. Shared Git clones and abandoned Git index locks are not reused or deleted. Remote metadata, generated fallback files and compatibility bundle edits use an opened repository root. Dockerfiles and build contexts must remain within that repository; `.dockerignore` must remain within its context. Local generated action files are copied through the container API instead of written to the controller.
++Action downloads use a fresh private task directory, removed when execution returns. Verified Node binaries use the persistent prefetch cache, separate from task action sources. Shared Git clones and abandoned Git index locks are not reused or deleted. Remote metadata, generated fallback files and compatibility bundle edits use an opened repository root. Dockerfiles and build contexts must remain within that repository; `.dockerignore` must remain within its context. Local generated action files are copied through the container API instead of written to the controller.
+ 
