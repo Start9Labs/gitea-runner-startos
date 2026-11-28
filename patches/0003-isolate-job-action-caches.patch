@@ -74,10 +74,10 @@ index 00000000..fff9e092
 +	require.Equal(t, "another task", string(contents))
 +}
 diff --git a/internal/app/run/runner.go b/internal/app/run/runner.go
-index ce7fd1f1..28287f49 100644
+index ccd6e516..19323a89 100644
 --- a/internal/app/run/runner.go
 +++ b/internal/app/run/runner.go
-@@ -594,12 +594,23 @@ func (r *Runner) run(ctx context.Context, task *runnerv1.Task, reporter *report.
+@@ -604,12 +604,23 @@ func (r *Runner) run(ctx context.Context, task *runnerv1.Task, reporter *report.
  
  	r.setResultsService(envs, resultsURL)
  
