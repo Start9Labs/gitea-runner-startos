@@ -3,10 +3,10 @@ Subject: [PATCH] Select job and action image architecture from Docker labels
 Retire when upstream selects Docker image platforms per expanded job and carries them into reusable workflows.
 
 diff --git a/act/runner/action.go b/act/runner/action.go
-index ed4e4926..9b035817 100644
+index fd06054a..2a29d7ea 100644
 --- a/act/runner/action.go
 +++ b/act/runner/action.go
-@@ -402,7 +402,7 @@ func stepContainerInput(ctx context.Context, step step, image string, cmd, entry
+@@ -412,7 +412,7 @@ func stepContainerInput(ctx context.Context, step step, image string, cmd, entry
  		Stderr:        logWriter,
  		Privileged:    rc.Config.Privileged,
  		UsernsMode:    rc.Config.UsernsMode,
@@ -16,31 +16,31 @@ index ed4e4926..9b035817 100644
  		AutoRemove:    true,
  		ValidVolumes:  rc.validVolumes(),
 diff --git a/act/runner/action_test.go b/act/runner/action_test.go
-index 9cacbeef..740e8937 100644
+index 43e2f384..ba7baed2 100644
 --- a/act/runner/action_test.go
 +++ b/act/runner/action_test.go
-@@ -290,8 +290,8 @@ func TestExecAsDockerImageChecks(t *testing.T) {
+@@ -291,8 +291,8 @@ func TestExecAsDockerImageChecks(t *testing.T) {
  	require.NoError(t, os.Symlink(filepath.Join(actionDir, "Containerfile"), filepath.Join(outside, "Containerfile")))
  	require.NoError(t, os.Symlink(outside, filepath.Join(actionDir, "linked")))
  	for _, testcase := range []struct {
--		name, platform, options, wantPlatform, invalidImage string
--		exists, rebuild, wantBuild                          bool
-+		name, platform, labelPlatform, options, wantPlatform, invalidImage string
-+		exists, rebuild, wantBuild                                         bool
+-		name, platform, options, wantPlatform, invalidImage, wantError string
+-		exists, rebuild, wantBuild                                     bool
++		name, platform, labelPlatform, options, wantPlatform, invalidImage, wantError string
++		exists, rebuild, wantBuild                                                    bool
  	}{
  		{name: "matching platform", platform: "linux/arm64", wantPlatform: "linux/arm64", exists: true},
  		{name: "runner options override architecture", platform: "linux/arm64", options: "--platform linux/amd64", wantPlatform: "linux/amd64", wantBuild: true},
-@@ -299,6 +299,9 @@ func TestExecAsDockerImageChecks(t *testing.T) {
- 		{name: "outside repository", invalidImage: "../../Containerfile"},
- 		{name: "linked context", invalidImage: "../linked/Containerfile"},
- 		{name: "linked image", invalidImage: "../linked"},
+@@ -302,6 +302,9 @@ func TestExecAsDockerImageChecks(t *testing.T) {
+ 		{name: "linked image", invalidImage: "../linked", wantError: "path escapes"},
+ 		{name: "directory image", invalidImage: "directory", wantError: "not a regular file"},
+ 		{name: "absolute image", invalidImage: filepath.Join(actionDir, "Containerfile"), wantError: "must be relative"},
 +		{name: "label overrides configured platform", platform: "linux/amd64", labelPlatform: "linux/arm64", wantPlatform: "linux/arm64", wantBuild: true},
 +		{name: "label overrides unspecified platform", labelPlatform: "linux/arm64", wantPlatform: "linux/arm64", exists: true},
 +		{name: "runner options override label", labelPlatform: "linux/arm64", options: "--platform linux/amd64", wantPlatform: "linux/amd64", wantBuild: true},
  	} {
  		t.Run(testcase.name, func(t *testing.T) {
  			ContainerImageExistsLocally = func(_ctx context.Context, _image, platform string) (bool, error) {
-@@ -324,6 +327,9 @@ func TestExecAsDockerImageChecks(t *testing.T) {
+@@ -327,6 +330,9 @@ func TestExecAsDockerImageChecks(t *testing.T) {
  						ContainerArchitecture: testcase.platform,
  						ContainerOptions:      testcase.options,
  						ForceRebuild:          testcase.rebuild,
@@ -152,7 +152,7 @@ index e8df4fbf..f0b66124 100644
  	JobLoggerLevel                    *logging.Level // the level of job logger
 diff --git a/docs/assigned-task-isolation.md b/docs/assigned-task-isolation.md
 new file mode 100644
-index 00000000..01e35bc6
+index 00000000..54014779
 --- /dev/null
 +++ b/docs/assigned-task-isolation.md
 @@ -0,0 +1,11 @@
@@ -160,7 +160,7 @@ index 00000000..01e35bc6
 +
 +The packaged daemon sets `act.Config.SerialJobs` for each assignment. Independent jobs and matrix entries expanded locally, including nested reusable workflows, share that assignment's serial execution policy. Separate assignments retain poller capacity. Library/exec callers leave this opt-in flag unset unless they request the same bound; no global semaphore spans reusable callers.
 +
-+Action downloads use a fresh private task directory, removed when execution returns. Shared Git clones and abandoned Git index locks are not reused or deleted. Remote metadata, generated fallback files and compatibility bundle edits use an opened repository root. Dockerfiles and build contexts must remain within that repository; `.dockerignore` must remain within its context. Local generated action files are copied through the container API instead of written to the controller.
++Action downloads use a fresh private task directory, removed when execution returns. Shared Git clones and abandoned Git index locks are not reused or deleted. Remote action metadata and compatibility bundle reads stay within the checkout. A remote Docker build requires a regular Dockerfile and a build context inside the checkout. `.dockerignore` is read only within that context.
 +
 +Docker labels may append `?platform=linux/arm64` or another Docker platform. The image reference excludes the query. Platform selection evaluates each expanded job's `runs-on`, applies to job/service/action containers and image builds, including nested composite steps, and survives reusable workflow configuration copies. Without a matching label platform, the existing runner-wide architecture remains the fallback. Installing binfmt alone does not select a platform. Both metadata-based Docker actions and direct `docker://` steps inherit runner container options, including local host aliases.
 +
@@ -180,7 +180,7 @@ index 86832329..28b41f1d 100644
  		JobCompletedHook:                  r.cfg.Runner.Hooks.JobCompleted,
  		Vars:                              task.Vars,
 diff --git a/internal/pkg/labels/labels.go b/internal/pkg/labels/labels.go
-index 3c62e48a..084372ca 100644
+index 3c62e48a..f0b9c383 100644
 --- a/internal/pkg/labels/labels.go
 +++ b/internal/pkg/labels/labels.go
 @@ -5,6 +5,8 @@ package labels
@@ -233,7 +233,8 @@ index 3c62e48a..084372ca 100644
  
 @@ -70,6 +85,29 @@ func (l Labels) Lookup(name string) *Label {
  
- // PickPlatform returns the platform of the first runs-on entry this runner has a label for, or "".
+-// PickPlatform returns the platform of the first runs-on entry this runner has a label for, or "".
++// PickPlatform returns the image or execution mode of the matching runs-on label, or "".
  func (l Labels) PickPlatform(runsOn []string) string {
 +	if label := l.pick(runsOn); label != nil {
 +		switch label.Schema {
@@ -294,10 +295,10 @@ index 3c62e48a..084372ca 100644
  	return ls
 diff --git a/internal/pkg/labels/platform_test.go b/internal/pkg/labels/platform_test.go
 new file mode 100644
-index 00000000..0aa1bd1f
+index 00000000..8c4ba7b8
 --- /dev/null
 +++ b/internal/pkg/labels/platform_test.go
-@@ -0,0 +1,35 @@
+@@ -0,0 +1,37 @@
 +// Copyright 2026 The Gitea Authors. All rights reserved.
 +// SPDX-License-Identifier: MIT
 +
@@ -318,6 +319,8 @@ index 00000000..0aa1bd1f
 +	require.Equal(t, "example/image:tag", configured.PickPlatform([]string{"self-hosted", "linux-arm64"}))
 +	require.Equal(t, "linux/arm64", configured.PickDockerImagePlatform([]string{"self-hosted", "linux-arm64"}))
 +	require.Empty(t, configured.PickDockerImagePlatform([]string{"native", "linux-arm64"}))
++	require.Equal(t, "linux/arm64", configured.PickDockerImagePlatform([]string{"LINUX-ARM64"}))
++	require.Empty(t, configured.PickDockerImagePlatform([]string{"LINUX-ARM64", "native"}))
 +	require.Empty(t, configured.PickPlatform([]string{"unmatched"}))
 +	encoded := configured.ToStrings()
 +	roundtrip, err := Parse(encoded[0])
