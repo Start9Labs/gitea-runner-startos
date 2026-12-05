@@ -2,7 +2,7 @@
   "name": "gitea-runner-startos",
   "dependencies": {
     "@start9labs/start-sdk": "4.1.0",
-    "forgejo-runner-startos": "github:Start9Labs/forgejo-runner-startos#09e60b55e62cf9fdb2ef804a9d3048a1831b27e4",
+    "forgejo-runner-startos": "github:Start9Labs/forgejo-runner-startos#2fc2e5be955ba239153674b69e69a825eaaad6eb",
     "gitea-startos": "github:Start9Labs/gitea-startos#next"
   },
   "overrides": {
