@@ -1,6 +1,6 @@
-Subject: [PATCH] Confine host .dockerignore and action bundle reads to their repository
+Subject: [PATCH] Confine host Docker build inputs and compatibility bundle reads
 
-Retire when upstream reads .dockerignore and compatibility bundles through an os.Root of their repository.
+Retire when upstream requires regular Dockerfiles within the checkout and confines .dockerignore and compatibility bundle reads.
 
 diff --git a/act/container/docker_build.go b/act/container/docker_build.go
 index f97836b9..be568758 100644
@@ -84,6 +84,84 @@ index 00000000..180f7d80
 +		})
 +	}
 +}
+diff --git a/act/runner/action.go b/act/runner/action.go
+index ed4e4926..fd06054a 100644
+--- a/act/runner/action.go
++++ b/act/runner/action.go
+@@ -282,6 +282,9 @@ func execAsDocker(ctx context.Context, step actionStep, stage stepStage, inputs
+ 	}
+ 	dockerfile := action.Runs.Image
+ 	if isRemote {
++		if filepath.IsAbs(dockerfile) {
++			return errors.New("action Dockerfile must be relative to its checkout")
++		}
+ 		buildDir, dockerfile = remote.actionDir, filepath.Join(remote.remoteAction.Path, dockerfile)
+ 	}
+ 	contextDir, filename := filepath.Split(filepath.Join(buildDir, dockerfile))
+@@ -301,11 +304,18 @@ func execAsDocker(ctx context.Context, step actionStep, stage stepStage, inputs
+ 				return err
+ 			}
+ 			defer unlock()
+-			file, err := os.OpenInRoot(remote.actionDir, dockerfile) // a link in the action must not make runner files the build context
++			source, err := os.OpenRoot(remote.actionDir)
+ 			if err != nil {
+ 				return err
+ 			}
+-			file.Close()
++			defer source.Close()
++			info, err := source.Stat(dockerfile)
++			if err != nil {
++				return err
++			}
++			if !info.Mode().IsRegular() {
++				return errors.New("action Dockerfile is not a regular file")
++			}
+ 		} else {
+ 			input.Dockerignore, _ = readSingleFileFromContainerArchive(ctx, rc.JobContainer, contextDir+"/.dockerignore", 1<<20)
+ 			buildContext, err := rc.JobContainer.GetContainerArchive(ctx, contextDir+"/.")
+diff --git a/act/runner/action_test.go b/act/runner/action_test.go
+index 9cacbeef..43e2f384 100644
+--- a/act/runner/action_test.go
++++ b/act/runner/action_test.go
+@@ -286,19 +286,22 @@ func TestExecAsDockerImageChecks(t *testing.T) {
+ 	})
+ 	actionDir := t.TempDir()
+ 	require.NoError(t, os.WriteFile(filepath.Join(actionDir, "Containerfile"), nil, 0o600))
++	require.NoError(t, os.MkdirAll(filepath.Join(actionDir, "sub", "directory"), 0o700))
+ 	outside := t.TempDir()
+ 	require.NoError(t, os.Symlink(filepath.Join(actionDir, "Containerfile"), filepath.Join(outside, "Containerfile")))
+ 	require.NoError(t, os.Symlink(outside, filepath.Join(actionDir, "linked")))
+ 	for _, testcase := range []struct {
+-		name, platform, options, wantPlatform, invalidImage string
+-		exists, rebuild, wantBuild                          bool
++		name, platform, options, wantPlatform, invalidImage, wantError string
++		exists, rebuild, wantBuild                                     bool
+ 	}{
+ 		{name: "matching platform", platform: "linux/arm64", wantPlatform: "linux/arm64", exists: true},
+ 		{name: "runner options override architecture", platform: "linux/arm64", options: "--platform linux/amd64", wantPlatform: "linux/amd64", wantBuild: true},
+ 		{name: "forced rebuild", exists: true, rebuild: true, wantBuild: true},
+-		{name: "outside repository", invalidImage: "../../Containerfile"},
+-		{name: "linked context", invalidImage: "../linked/Containerfile"},
+-		{name: "linked image", invalidImage: "../linked"},
++		{name: "outside repository", invalidImage: "../../Containerfile", wantError: "path escapes"},
++		{name: "linked context", invalidImage: "../linked/Containerfile", wantError: "path escapes"},
++		{name: "linked image", invalidImage: "../linked", wantError: "path escapes"},
++		{name: "directory image", invalidImage: "directory", wantError: "not a regular file"},
++		{name: "absolute image", invalidImage: filepath.Join(actionDir, "Containerfile"), wantError: "must be relative"},
+ 	} {
+ 		t.Run(testcase.name, func(t *testing.T) {
+ 			ContainerImageExistsLocally = func(_ctx context.Context, _image, platform string) (bool, error) {
+@@ -335,8 +338,8 @@ func TestExecAsDockerImageChecks(t *testing.T) {
+ 			}
+ 			synctest.Test(t, func(t *testing.T) {
+ 				err := runActionImpl(step)(common.WithDryrun(t.Context(), true))
+-				if testcase.invalidImage != "" {
+-					require.ErrorContains(t, err, "path escapes")
++				if testcase.wantError != "" {
++					require.ErrorContains(t, err, testcase.wantError)
+ 				} else {
+ 					require.NoError(t, err)
+ 				}
 diff --git a/act/runner/patch_actions.go b/act/runner/patch_actions.go
 index b2d7b9c3..367a2404 100644
 --- a/act/runner/patch_actions.go
