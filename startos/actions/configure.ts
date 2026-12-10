@@ -7,7 +7,6 @@ import {
   INCUS_DEFAULTS,
   INCUS_JOB_RESOURCES,
   INCUS_NAME_PATTERN,
-  isIncusName,
 } from 'forgejo-runner-startos/runtime'
 import {
   DEFAULT_RUNNER_LABELS,
@@ -183,7 +182,7 @@ export const configure = sdk.Action.withInput(
       capacity: sdk.Value.number({
         name: i18n('Concurrent Jobs'),
         description: i18n(
-          'Maximum concurrent assignments. Reusable-workflow jobs run sequentially within each assignment. VMs share one guest-memory pool; a job may wait for memory.',
+          'Maximum concurrent assignments. Reusable-workflow jobs run sequentially within each assignment. Local VMs share one guest-memory pool; a job may wait for memory.',
         ),
         required: true,
         default: 1,
@@ -216,16 +215,14 @@ export const configure = sdk.Action.withInput(
       })),
     })
   },
-  async ({ effects }) => {
+  async () => {
     const store = await storeJson.read().once()
     if (!store) return null
     const registered = await runnerState.read().once()
     const receipt = await registrationReceipt.read().once()
     const { fingerprint, connectionId, ...incus } = store.incus
-    const execution =
-      store.execution === 'vm' && !(await virtualizationAvailable(effects))
-        ? 'container'
-        : store.execution
+    // Prefill preserves the saved execution mode when its backend is unavailable.
+    const { execution } = store
     return {
       gitea: store.remoteUrl
         ? { selection: 'remote' as const, value: { url: store.remoteUrl } }
@@ -284,13 +281,8 @@ export const configure = sdk.Action.withInput(
     let incus = {}
     if (execution.selection === 'incus') {
       const { token: trustToken, ...settings } = execution.value
-      const names = [
-        settings.project,
-        settings.profile,
-        settings.storagePool ?? '',
-        settings.network ?? '',
-      ]
-      if (!names.every(isIncusName)) {
+      // SDK 4.1 accepts empty strings in required text fields.
+      if (!settings.project || !settings.profile) {
         throw new Error(incusNamePattern.description)
       }
       const url = incusAddress(settings.url ?? '')

@@ -1,6 +1,5 @@
 import { VersionInfo, IMPOSSIBLE, FileHelper, z } from '@start9labs/start-sdk'
 import { legacyExecution } from 'forgejo-runner-startos/runtime'
-import { storeJson } from '../fileModels/store.json'
 import { sdk } from '../sdk'
 
 const legacyStore = FileHelper.json(
@@ -29,7 +28,7 @@ export const current = VersionInfo.of({
     up: async ({ effects }) => {
       const store = await legacyStore.read().once()
       const execution = store && legacyExecution(store)
-      if (execution) await storeJson.merge(effects, { execution })
+      if (execution) await legacyStore.merge(effects, { execution })
     },
     down: IMPOSSIBLE,
   },

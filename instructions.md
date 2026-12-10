@@ -30,9 +30,9 @@ On first start, the runner builds a prepared image on the Incus server, which ca
 
 ## Running workflows
 
-Follow runs, logs and artifacts in Gitea's **Actions** tab. Here, an idle virtualized slot reports success without running a VM. Loading means an assignment is waiting for memory, preparing its VM, running or cleaning up. A slot can remain loading while another job releases memory; raising concurrency does not create more RAM.
+Follow runs, logs and artifacts in Gitea's **Actions** tab. On StartOS, an idle slot reports success without running a VM. A slot reports loading while preparing, running or cleaning up its VM. Local VM slots can also wait for memory from another job.
 
-Reusable-workflow jobs and matrices run sequentially within each assignment. Separate assignments can still overlap up to your configured limit. Guest disks are bounded; if a build fills its disk, reduce concurrent jobs to allow a larger per-guest budget, or reduce the build's storage use.
+Reusable-workflow jobs and matrices run sequentially within each assignment. Separate assignments can still overlap up to your configured limit. If a build fills its disk, reduce its storage use or give the VM more disk. For **Local VMs**, reduce concurrent jobs to increase the per-guest budget. For **Remote Incus**, raise **Disk per Job** in Configure.
 
 VM job images are pulled into a fresh guest for each assignment, so image downloads can take time even after the guest base is prepared. Container mode can retain engine image layers between assignments, but containers, networks and volumes created through a job's Docker socket are removed when the job ends. Do not use that socket to deploy long-running services.
 
@@ -40,7 +40,7 @@ VM job images are pulled into a fresh guest for each assignment, so image downlo
 
 Use unique labels in `name:docker://image` format; host-execution labels are not supported. A job's `runs-on` must match a runner label unless it calls a reusable workflow.
 
-Enable **Enable Emulation** in Configure to add the other CPU architecture's label: `linux-arm64` on an x86_64 runner, or `linux-amd64` on an aarch64 runner. Point the corresponding workflow jobs at that label. Emulation is slower than native execution; prefer a native runner per architecture for regular builds.
+Enable **Enable Emulation** in Configure to add the other CPU architecture's label: `linux-arm64` when jobs run on x86_64, or `linux-amd64` when jobs run on aarch64. Point the corresponding workflow jobs at that label. Emulation is slower than native execution; prefer a native runner per architecture for regular builds.
 
 ### Checkout and HTTPS
 

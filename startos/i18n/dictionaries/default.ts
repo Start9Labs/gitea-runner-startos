@@ -13,7 +13,7 @@ const dict = {
   Labels: 9,
   'Runner labels must use name:docker://image. Host labels are not allowed.': 10,
   'Concurrent Jobs': 11,
-  'Maximum concurrent assignments. Reusable-workflow jobs run sequentially within each assignment. VMs share one guest-memory pool; a job may wait for memory.': 12,
+  'Maximum concurrent assignments. Reusable-workflow jobs run sequentially within each assignment. Local VMs share one guest-memory pool; a job may wait for memory.': 12,
   Configure: 13,
   'Configure execution without replacing the runner identity. Supply a fresh registration token only to create or replace the registration.': 14,
   Saved: 15,
