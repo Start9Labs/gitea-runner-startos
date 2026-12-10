@@ -1,16 +1,36 @@
-import { VersionInfo, IMPOSSIBLE } from '@start9labs/start-sdk'
+import { VersionInfo, IMPOSSIBLE, FileHelper, z } from '@start9labs/start-sdk'
+import { legacyExecution } from 'forgejo-runner-startos/runtime'
+import { storeJson } from '../fileModels/store.json'
+import { sdk } from '../sdk'
+
+const legacyStore = FileHelper.json(
+  { base: sdk.volumes.main, subpath: './store.json' },
+  z.looseObject({
+    virtualization: z.boolean().optional(),
+    execution: z.string().optional(),
+  }),
+)
 
 export const current = VersionInfo.of({
-  version: '6.2.0:0',
+  version: '6.2.0:1',
   releaseNotes: {
-    en_US: `Updated Gitea Runner to 6.2.0. Rejects duplicate step IDs and tightens isolation when loading remote actions and building their Docker images. Actions without an action manifest or Dockerfile no longer run. Fixes secrets passed to a reusable workflow showing unmasked in the caller's logs, jobs picking the fallback image when their \`runs-on\` label differs in case from the runner's label, a cancelled Docker action leaving its container behind, and a crash in one job stopping the whole runner. Full notes: https://gitea.com/gitea/runner/releases/tag/v6.2.0`,
-    es_ES: `Gitea Runner actualizado a 6.2.0. Rechaza los identificadores de paso duplicados y refuerza el aislamiento al cargar acciones remotas y construir sus imágenes de Docker. Las acciones sin manifiesto ni Dockerfile ya no se ejecutan. Corrige secretos pasados a un flujo reutilizable que se mostraban sin enmascarar en los registros del flujo que lo llama, trabajos que usaban la imagen predeterminada cuando su etiqueta \`runs-on\` difería en mayúsculas de la del runner, una acción Docker cancelada que dejaba su contenedor y un fallo en un trabajo que detenía todo el runner. Notas completas: https://gitea.com/gitea/runner/releases/tag/v6.2.0`,
-    de_DE: `Gitea Runner auf 6.2.0 aktualisiert. Lehnt doppelte Schritt-IDs ab und verbessert die Isolation beim Laden von Remote-Actions und beim Bauen ihrer Docker-Images. Actions ohne Manifest oder Dockerfile werden nicht mehr ausgeführt. Behebt unmaskiert angezeigte Geheimnisse, die an einen wiederverwendbaren Workflow übergeben wurden, in den Logs des Aufrufers, Jobs, die das Standard-Image wählten, wenn sich ihr \`runs-on\`-Label nur in der Groß-/Kleinschreibung vom Label des Runners unterschied, eine abgebrochene Docker-Action, die ihren Container zurückließ, sowie einen Absturz in einem Job, der den gesamten Runner stoppte. Vollständige Hinweise: https://gitea.com/gitea/runner/releases/tag/v6.2.0`,
-    pl_PL: `Zaktualizowano Gitea Runner do 6.2.0. Odrzuca powtarzające się identyfikatory kroków i wzmacnia izolację podczas wczytywania akcji zdalnych oraz budowania ich obrazów Dockera. Akcje bez manifestu ani pliku Dockerfile nie są już uruchamiane. Naprawia niemaskowane w logach wywołującego sekrety przekazane do przepływu wielokrotnego użytku, zadania wybierające obraz domyślny, gdy ich etykieta \`runs-on\` różniła się od etykiety runnera wielkością liter, anulowaną akcję Docker pozostawiającą swój kontener oraz awarię jednego zadania zatrzymującą cały runner. Pełne informacje: https://gitea.com/gitea/runner/releases/tag/v6.2.0`,
-    fr_FR: `Gitea Runner mis à jour vers la version 6.2.0. Rejette les identifiants d'étape en double et renforce l'isolation lors du chargement des actions distantes et de la construction de leurs images Docker. Les actions sans manifeste ni Dockerfile ne s'exécutent plus. Corrige des secrets transmis à un workflow réutilisable affichés en clair dans les journaux de l'appelant, des tâches utilisant l'image par défaut lorsque leur libellé \`runs-on\` ne différait de celui du runner que par la casse, une action Docker annulée qui laissait son conteneur derrière elle et un plantage dans une tâche qui arrêtait tout le runner. Notes complètes : https://gitea.com/gitea/runner/releases/tag/v6.2.0`,
+    en_US:
+      'Jobs can now run in disposable VMs on a remote Incus server. Configure replaces the Virtualization switch with an Execution choice: Local VMs, Local containers or Remote Incus. Existing settings keep their mode. With Local VMs, the first job after updating waits while the VM image is prepared again.',
+    es_ES:
+      'Los trabajos ahora pueden ejecutarse en máquinas virtuales desechables en un servidor Incus remoto. Configurar sustituye el interruptor Virtualización por una opción de Ejecución: VM locales, Contenedores locales o Incus remoto. La configuración existente conserva su modo. Con VM locales, el primer trabajo tras la actualización espera mientras se vuelve a preparar la imagen de la VM.',
+    de_DE:
+      'Jobs können jetzt in Einweg-VMs auf einem entfernten Incus-Server laufen. Konfigurieren ersetzt den Schalter Virtualisierung durch eine Auswahl unter Ausführung: Lokale VMs, Lokale Container oder Entferntes Incus. Bestehende Einstellungen behalten ihren Modus. Mit lokalen VMs wartet der erste Job nach dem Update, während das VM-Image neu vorbereitet wird.',
+    pl_PL:
+      'Zadania mogą teraz działać w jednorazowych maszynach wirtualnych na zdalnym serwerze Incus. Konfiguracja zastępuje przełącznik Wirtualizacja wyborem Wykonanie: Lokalne VM, Lokalne kontenery lub Zdalny Incus. Istniejące ustawienia zachowują swój tryb. W przypadku lokalnych VM pierwsze zadanie po aktualizacji czeka, aż obraz maszyny wirtualnej zostanie ponownie przygotowany.',
+    fr_FR:
+      "Les tâches peuvent désormais s'exécuter dans des VM jetables sur un serveur Incus distant. Configurer remplace l'interrupteur Virtualisation par un choix d'Exécution : VM locales, Conteneurs locaux ou Incus distant. Les réglages existants conservent leur mode. Avec les VM locales, la première tâche après la mise à jour attend que l'image de la VM soit de nouveau préparée.",
   },
   migrations: {
-    up: async () => {},
+    up: async ({ effects }) => {
+      const store = await legacyStore.read().once()
+      const execution = store && legacyExecution(store)
+      if (execution) await storeJson.merge(effects, { execution })
+    },
     down: IMPOSSIBLE,
   },
 })

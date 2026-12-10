@@ -37,10 +37,10 @@ A custom Debian image builds the pinned upstream source with package patches. Th
 | Subcontainer           | Purpose                                                                      |
 | ---------------------- | ---------------------------------------------------------------------------- |
 | `registration-owner`   | Publishes the authoritative persistent registration before controllers start |
-| `vm-image-preparation` | Downloads and prepares the guest base on virtualized startup                 |
-| `vm-memory-pool`       | Brokers aggregate guest RAM independently of worker lifetime                 |
+| `vm-image-preparation` | Downloads and prepares the guest base, locally or on the Incus server        |
+| `vm-memory-pool`       | Local VMs only: brokers aggregate guest RAM independently of worker lifetime |
 | `vm-worker-N`          | One host-side poller and disposable guest lifecycle per configured slot      |
-| `container-engine`     | Rootful Docker backend when virtualization is explicitly disabled            |
+| `container-engine`     | Rootful Docker backend when Local containers is explicitly selected          |
 | `runner-controller`    | One native daemon with configured assignment capacity in container mode      |
 
 The controller, preparer and nested engine commands run as root inside the service. The image supports x86_64 and aarch64, includes Git/OpenSSH, and uses filesystem and KVM grants, not a TUN device. KVM is probed by opening its device. Once VM execution is selected, boot or provisioning errors fail the assignment rather than retrying it as a container or using TCG.
@@ -48,6 +48,8 @@ The controller, preparer and nested engine commands run as root inside the servi
 Virtualized workers wait for an assignment before requesting a guest. Each assignment gets a new overlay, cloud-init identity and Docker server certificate. No guest runs while its slot is idle. The base disk is read-only to workers. The guest receives its server-authentication key and public CA certificate, never the controller's registration, Docker client private key, CA signing key, filesystem or engine socket. The CA signing key is discarded after issuing the per-guest identities.
 
 The memory broker owns half the service-visible RAM, rounded down to 128 MiB blocks. Admission reserves a 512 MiB boot floor per guest. A lone assignment can borrow the pool; another assignment waits while memory is reclaimed. Only acknowledged QEMU device sizes count as released memory. Busy or pinned pages can delay admission. Guest RAM excludes QEMU, Docker, service and StartOS overhead: this is not a total-RSS limit. Workers do not depend on the broker's SDK daemon lifetime, and handle broker recovery without an SDK-induced job restart.
+
+With **Remote Incus**, the same per-slot workers run here, but each assignment launches an ephemeral Incus VM (`--vm --ephemeral`) on the enrolled server, with the configured project, profile, optional storage pool and network, CPU, memory and root-disk size. There is no memory broker and no local KVM requirement; Incus enforces the limits. The worker reaches the guest's Docker API through `incus exec … socat` over the authenticated Incus API, with the same per-guest mutual TLS inside that tunnel; the guest's Docker API listens on loopback only. Completion, failure or a worker restart deletes the instance; a slot neither polls nor launches until earlier instances are confirmed deleted or absent. Instance and image names start with `gitea-runner-<id>`, where `<id>` derives from this installation's Incus client certificate. The shared runtime in `forgejo-runner-startos` owns the Incus scripts, enrollment and validation.
 
 Per-guest disks use half the available scratch space divided by capacity, capped at 32 GiB and rejected below 8 GiB. A VM disk is not elastic when a build fills it. Independent jobs and matrix entries inside one assignment execute sequentially, recursively through reusable workflows; separate assignments retain configured concurrency.
 
@@ -62,6 +64,7 @@ Durable settings and identity live in `main`; rebuildable execution data lives i
 | `main/runner/registration-revision`        | Receipt for a successfully published registration request                                                       |
 | `main/controller/container`                | Private `/data` for the container controller                                                                    |
 | `main/controller/workers/N`                | Private `/data` and transport credentials for worker N                                                          |
+| `main/incus/<connection>`                  | Immutable Incus client configuration per enrolled connection; read-only `/incus` for Incus preparer and workers |
 | `scratch/container`                        | `/scratch` for the engine and controller: Docker layers, runtime socket and job scratch                         |
 | `scratch/vm-images`                        | Writable `/cache` for the preparer, read-only `/base` for workers                                               |
 | `scratch/vm-preparation/{runtime,control}` | Preparer `/vm` and `/data`                                                                                      |
@@ -74,7 +77,7 @@ Guest Docker bind paths resolve inside the guest. Container mode instead permits
 
 The package owns settings and registration intent, while the native runner owns the registration format. Hand-edited controller configurations are regenerated rather than treated as authoritative.
 
-- `store.json` is a loose JSON model. Init merges missing defaults, Configure merges settings, and unknown keys survive. Runtime-only edits do not invalidate registration. `remoteUrl` is empty for this device's Gitea; otherwise it holds the remote HTTP(S) URL without trailing slashes. Changing the instance requires a fresh registration token. Registration tokens are single-use requests, not proof of a usable identity; `registrationRevision` distinguishes a fresh request from an already consumed token.
+- `store.json` is a loose JSON model. Init merges missing defaults, Configure merges settings, and unknown keys survive. Runtime-only edits do not invalidate registration. `remoteUrl` is empty for this device's Gitea; otherwise it holds the remote HTTP(S) URL without trailing slashes. `execution` is `vm`, `container` or `incus`; `incus` holds the Remote Incus address, pinned server fingerprint, connection ID, project, profile, storage pool, network and per-job CPU, memory and disk. Version 6.2.0:1 migrates a saved `virtualization: false` to `execution: container`. The Incus trust token is never stored. Changing the instance requires a fresh registration token. Registration tokens are single-use requests, not proof of a usable identity; `registrationRevision` distinguishes a fresh request from an already consumed token.
 - `runner/.runner` is read without rewriting it. A usable identity needs nonempty UUID/token strings and must not be ephemeral. Its persistent token is different from the token saved in Configure; an empty stored registration token does not invalidate a restored or out-of-band identity.
 - `runner/registration-revision` is a plain-text publication receipt. A matching receipt prevents a spent registration token being retried if the identity later disappears.
 - `controller/.../runner/rejected-uuid` records server rejection of that controller's identity. It does not delete the authoritative registration; it clears when the controller sees a different UUID.
@@ -90,11 +93,13 @@ Gitea is an optional dependency, enabled while **Gitea Instance** is **This serv
 
 No user-facing interface is exposed. Controllers connect to a local Gitea over its HTTP bridge or a remote Gitea at its configured URL, and to action/image sources; guest Docker endpoints are loopback mTLS endpoints for their controller, not advertised interfaces.
 
+An Incus server must be reachable from this server at its API address. Configure decodes the `incus config trust add` token, probes its addresses (or the entered **Incus Address**) and enrolls this package's client certificate through the first one that answers; the server certificate must match the token's fingerprint. An `https://` address without a port uses 443, a bare host 8443. Incus job VMs need outbound internet access through their profile or network, and reach a local Gitea only when the Incus server's network can route to this server.
+
 The public StartOS root CA is installed in controllers, preparers and engines. Job initialization validates CA-only PEM, installs system trust as root before actions, and supplies Node trust through the shared job environment. When **This server** is selected, local Gitea aliases are installed in controller and engine rootfs as well as job containers, retaining the real HTTPS hostname and verification for action-source clones and job requests. An unrelated certificate authority is not trusted. Arbitrary Docker action images still own their system trust and DNS configuration; the package does not rewrite their images or disable TLS verification.
 
 ## Installation and First-Run Flow
 
-Init seeds settings with a hardware-aware virtualization default. New settings use container mode without accessible KVM. If virtualization is already enabled and KVM becomes unavailable, a critical Configure task blocks startup and main refuses to create either backend. Restore KVM access and save Configure with Virtualization on, or explicitly save it with Virtualization off to use containers. The saved choice and registration are not automatically changed; the task clears when the selected backend is usable. The service requires at least two visible CPU cores and 1.5 GiB of service-visible memory; VM admission additionally validates capacity against the memory floor and scratch budget.
+Init seeds a hardware-aware **Execution** default: Local VMs with accessible KVM, Local containers without. If Local VMs is already selected and KVM becomes unavailable, a critical Configure task blocks startup and main refuses to create any backend. Restore KVM access, or explicitly select another execution mode. Remote Incus needs no local KVM; it requires an enrolled server, and startup fails while that server is unreachable because labels follow its architecture. The saved choice and registration are not automatically changed; the task clears when the selected backend is usable. The service requires at least two visible CPU cores and 1.5 GiB of service-visible memory; VM admission additionally validates capacity against the memory floor and scratch budget.
 
 Registration completes before controllers poll. Guest-image preparation runs before virtualized workers start and is cached by image, architecture, provisioning inputs and public CA fingerprint. Preparation can take several minutes. A restarted idle slot launches only its poller, not an idle guest.
 
@@ -115,14 +120,14 @@ While the local Gitea is selected, a critical Configure task on Gitea is raised 
 Checks distinguish daemon readiness from visible assignment progress. VM workers have a five-minute startup grace period; preparation has its own progress check and can outlast that interval before workers start.
 
 - VM image preparation checks its marker and preparing process. Loading means download/install is still active; failure means the preparer failed, died or left invalid state. Inspect `vm-image-preparation` logs and free scratch/network access before retrying.
-- The memory-pool check observes the broker process and protocol status. Failure points to `vm-memory-pool`, not necessarily a dead assignment. Inspect broker and worker logs before stopping a live job.
-- Each virtualized slot observes its controller, native runner, phase and, while active, QEMU plus authenticated Docker readiness. Idle reports success with no VM allocated. Admission, boot and recycling report loading; running work also reports loading. Hidden daemon readiness maps an active slot to success, preventing task progress from making the service unready.
+- The memory-pool check (Local VMs) observes the broker process and protocol status. Failure points to `vm-memory-pool`, not necessarily a dead assignment. Inspect broker and worker logs before stopping a live job.
+- Each virtualized slot observes its controller, native runner, phase and, while active, the guest process (QEMU, or the Incus tunnel) plus authenticated Docker readiness. With Remote Incus, `/vm/tunnel.log` in the worker holds tunnel errors. Idle reports success with no VM allocated. Admission, boot and recycling report loading; running work also reports loading. Hidden daemon readiness maps an active slot to success, preventing task progress from making the service unready.
 - The container runner check requires a usable, non-rejected identity, a native runner process and a responding Docker backend. The execution-mode check explains the shared-kernel mode.
 - Server rejection is reported against the current authoritative UUID. Inspect the private controller log when registration exists but health fails. Do not delete the original registration to diagnose an engine or boot failure.
 
 ## Backups and Restore
 
-Backups copy the `main` volume wholesale using `ofVolumes('main')`, including settings, authoritative registration, receipts and host-controller files. The separate `scratch` volume is deliberately excluded: guest bases, disks, engine layers and job scratch rebuild.
+Backups copy the `main` volume wholesale using `ofVolumes('main')`, including settings, authoritative registration, receipts, host-controller files and the Incus client key. The separate `scratch` volume is deliberately excluded: guest bases, disks, engine layers and job scratch rebuild.
 
 Restored registrations work only while Gitea still recognizes them; restore of this package cannot reconstruct Gitea's runner database. Guest transport identities are regenerated for new assignments. Restoring an older backup runs the execution-data migration without discarding identity or unknown settings.
 
@@ -137,7 +142,8 @@ Restored registrations work only while Gitea still recognizes them; restore of t
 7. Container mode is privileged, shares the StartOS kernel and is not equivalent to VM isolation. Both modes require trusted workflow administration.
 8. Arbitrary Docker actions may need image-specific trust/DNS configuration. No TLS-verification bypass is supplied.
 9. Only x86_64 and aarch64 package architectures are supported.
-10. Action metadata, synthetic action files, toolkit bundles and Docker build inputs are read only from inside the action's repository; a symlink leading out of it is refused.
+10. Remote Incus requires VM support on the Incus server. Labels follow that server's architecture, and emulation adds the other one. One registration serves one Incus server. Each job VM gets the fixed CPU, memory and disk set in Configure.
+11. Action metadata, synthetic action files, toolkit bundles and Docker build inputs are read only from inside the action's repository; a symlink leading out of it is refused.
 
 ---
 
@@ -152,7 +158,7 @@ architectures: [x86_64, aarch64]
 subcontainers:
   - registration-owner
   - vm-image-preparation
-  - vm-memory-pool
+  - vm-memory-pool (Local VMs only)
   - vm-worker-N
   - container-engine
   - runner-controller
@@ -188,6 +194,16 @@ startos_managed_env_vars:
   - VM_CPU_CORES
   - VM_DOCKER_PORT
   - VM_GUEST_HOSTNAME
+  - VM_BACKEND
+  - INCUS_NAME_PREFIX
+  - INCUS_CONNECTION_ID
+  - INCUS_PROJECT
+  - INCUS_PROFILE
+  - INCUS_STORAGE_POOL
+  - INCUS_NETWORK
+  - INCUS_CPU_CORES
+  - INCUS_MEMORY_GIB
+  - INCUS_DISK_GIB
 dependencies:
   - { id: gitea, optional: true, enabled_when: remoteUrl is empty }
 interfaces: {}

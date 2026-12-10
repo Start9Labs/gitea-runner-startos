@@ -9,6 +9,12 @@ export const seedStore = sdk.setupOnInit(async (effects) => {
   const existing = await storeJson.read().once()
   await storeJson.merge(
     effects,
-    existing ? {} : { virtualization: await virtualizationAvailable(effects) },
+    existing
+      ? {}
+      : {
+          execution: (await virtualizationAvailable(effects))
+            ? 'vm'
+            : 'container',
+        },
   )
 })
