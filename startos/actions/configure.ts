@@ -7,6 +7,7 @@ import {
   INCUS_DEFAULTS,
   INCUS_JOB_RESOURCES,
   INCUS_NAME_PATTERN,
+  initialRunnerExecution,
 } from 'forgejo-runner-startos/runtime'
 import {
   DEFAULT_RUNNER_LABELS,
@@ -202,7 +203,7 @@ export const configure = sdk.Action.withInput(
         description: i18n(
           'Where each job runs. Local VMs and Remote Incus boot a disposable VM with its own guest kernel per job; Local VMs need KVM on this server. Local containers start faster and use less memory, but share the StartOS kernel. Failures never switch modes.',
         ),
-        default: available ? 'vm' : 'container',
+        default: initialRunnerExecution(available),
         disabled: available ? false : ['vm'],
         variants: Variants.of({
           vm: { name: i18n('Local VMs'), spec: InputSpec.of({}) },

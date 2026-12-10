@@ -1,3 +1,4 @@
+import { initialRunnerExecution } from 'forgejo-runner-startos/runtime'
 import { storeJson } from '../fileModels/store.json'
 import { sdk } from '../sdk'
 import { virtualizationAvailable } from '../utils'
@@ -12,9 +13,9 @@ export const seedStore = sdk.setupOnInit(async (effects) => {
     existing
       ? {}
       : {
-          execution: (await virtualizationAvailable(effects))
-            ? 'vm'
-            : 'container',
+          execution: initialRunnerExecution(
+            await virtualizationAvailable(effects),
+          ),
         },
   )
 })
