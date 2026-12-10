@@ -8,6 +8,8 @@ import {
   vmPreparationState,
   vmPoolState,
   incusEnv,
+  INCUS_CLEANUP_PROBE,
+  incusCleanupState,
   INCUS_DIR,
   INCUS_SUBPATH,
 } from 'forgejo-runner-startos/runtime'
@@ -41,6 +43,7 @@ import {
   installLocalHosts,
   giteaConnection,
   incusArchitecture,
+  incusCleanup,
 } from './utils'
 
 export const main = sdk.setupMain(async ({ effects }) => {
@@ -93,7 +96,34 @@ export const main = sdk.setupMain(async ({ effects }) => {
   )
   await installRootCa(owner, rootCa)
   await installLocalHosts(owner, localHosts)
-  const base = sdk.Daemons.of(effects).addOneshot('register', {
+  let daemonsStart = sdk.Daemons.of(effects)
+  const cleanup = await incusCleanup(effects, backend, store.capacity)
+  if (cleanup) {
+    daemonsStart = daemonsStart.addDaemon('incus-cleanup', {
+      subcontainer: cleanup.subcontainer,
+      exec: {
+        command: ['/usr/local/bin/incus-cleanup.sh', 'serve'],
+        user: 'root',
+        env: cleanup.env,
+      },
+      ready: {
+        display: i18n('Incus VM Cleanup'),
+        fn: async () => {
+          const status = await cleanup.subcontainer.exec(
+            ['sh', '-ec', INCUS_CLEANUP_PROBE],
+            { user: 'root', timeout: 5000 },
+          )
+          const health = incusCleanupState(
+            status.exitCode,
+            String(status.stdout).trim(),
+          )
+          return { ...health, message: i18n(health.message) }
+        },
+      },
+      requires: [],
+    }) as typeof daemonsStart
+  }
+  const base = daemonsStart.addOneshot('register', {
     subcontainer: owner,
     exec: {
       command: ['/usr/local/bin/entrypoint.sh', 'register'],

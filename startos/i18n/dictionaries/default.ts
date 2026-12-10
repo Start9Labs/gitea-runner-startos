@@ -79,6 +79,11 @@ const dict = {
   'Local containers': 81,
   'Remote Incus': 82,
   'Local containers are selected. Jobs use privileged containers within the service and share the StartOS kernel. Only run trusted workflows.': 83,
+  'Incus VM Cleanup': 84,
+  'Incus VM cleanup is not running': 85,
+  'Leftover Incus VMs are deleted': 86,
+  'Deleting Incus VMs left by a previous configuration': 87,
+  'Incus VMs left by a previous configuration could not be deleted yet. Retrying until their Incus server confirms deletion.': 88,
 }
 
 export type I18nKey = keyof typeof dict

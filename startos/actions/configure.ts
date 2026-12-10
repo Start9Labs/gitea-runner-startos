@@ -5,6 +5,7 @@ import { runnerState } from '../fileModels/runnerState'
 import { registrationReceipt } from '../fileModels/registrationReceipt'
 import {
   INCUS_DEFAULTS,
+  INCUS_JOB_RESOURCES,
   INCUS_NAME_PATTERN,
   isIncusName,
 } from 'forgejo-runner-startos/runtime'
@@ -87,29 +88,20 @@ const incusSpec = InputSpec.of({
     patterns: [incusNamePattern],
   }),
   cpuCores: Value.number({
+    ...INCUS_JOB_RESOURCES.cpuCores.input,
     name: i18n('CPU Cores per Job'),
     required: true,
-    default: INCUS_DEFAULTS.cpuCores,
-    min: 1,
-    max: 256,
-    integer: true,
   }),
   memoryGiB: Value.number({
+    ...INCUS_JOB_RESOURCES.memoryGiB.input,
     name: i18n('Memory per Job'),
     required: true,
-    default: INCUS_DEFAULTS.memoryGiB,
-    min: 1,
-    max: 1024,
-    integer: true,
     units: 'GiB',
   }),
   diskGiB: Value.number({
+    ...INCUS_JOB_RESOURCES.diskGiB.input,
     name: i18n('Disk per Job'),
     required: true,
-    default: INCUS_DEFAULTS.diskGiB,
-    min: 8,
-    max: 4096,
-    integer: true,
     units: 'GiB',
   }),
 })
