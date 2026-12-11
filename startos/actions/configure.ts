@@ -4,6 +4,12 @@ import { storeJson } from '../fileModels/store.json'
 import { runnerState } from '../fileModels/runnerState'
 import { registrationReceipt } from '../fileModels/registrationReceipt'
 import {
+  INCUS_DEFAULTS,
+  INCUS_JOB_RESOURCES,
+  INCUS_NAME_PATTERN,
+  initialRunnerExecution,
+} from 'forgejo-runner-startos/runtime'
+import {
   DEFAULT_RUNNER_LABELS,
   MAX_JOB_CAPACITY,
   registrationPending,
@@ -15,7 +21,90 @@ import {
   vmResources,
   vmDiskSize,
   remoteGiteaUrl,
+  incusAddress,
+  enrollIncus,
 } from '../utils'
+
+const { Value, Variants, InputSpec } = sdk
+
+const incusNamePattern = {
+  regex: INCUS_NAME_PATTERN,
+  description: i18n(
+    'Must start with a letter or digit and contain only letters, digits, dots, dashes and underscores',
+  ),
+}
+
+const incusSpec = InputSpec.of({
+  url: Value.text({
+    name: i18n('Incus Address'),
+    description: i18n(
+      'The Incus API address, such as https://incus.example.com:8443. Leave empty to use the addresses in the trust token. An https:// address without a port uses 443; a bare host name uses the Incus default, 8443.',
+    ),
+    required: false,
+    default: null,
+    inputmode: 'url',
+  }),
+  token: Value.text({
+    name: i18n('Trust Token'),
+    description: i18n(
+      'Create one on the Incus server with "incus config trust add gitea-runner". Needed the first time and to connect to a different server; leave empty to keep the current trust.',
+    ),
+    required: false,
+    default: null,
+    masked: true,
+  }),
+  project: Value.text({
+    name: i18n('Project'),
+    description: i18n('The Incus project that holds job VMs and images.'),
+    required: true,
+    default: INCUS_DEFAULTS.project,
+    patterns: [incusNamePattern],
+  }),
+  profile: Value.text({
+    name: i18n('Profile'),
+    description: i18n(
+      'The Incus profile applied to job VMs. It must provide a root disk and a network with outbound internet access.',
+    ),
+    required: true,
+    default: INCUS_DEFAULTS.profile,
+    patterns: [incusNamePattern],
+  }),
+  storagePool: Value.text({
+    name: i18n('Storage Pool'),
+    description: i18n(
+      "Overrides the profile's storage pool for job VM disks. Leave empty to use the profile's.",
+    ),
+    required: false,
+    default: null,
+    patterns: [incusNamePattern],
+  }),
+  network: Value.text({
+    name: i18n('Network'),
+    description: i18n(
+      "Overrides the profile's network for job VMs. Leave empty to use the profile's.",
+    ),
+    required: false,
+    default: null,
+    patterns: [incusNamePattern],
+  }),
+  cpuCores: Value.number({
+    ...INCUS_JOB_RESOURCES.cpuCores.input,
+    name: i18n('CPU Cores per Job'),
+    required: true,
+  }),
+  memoryGiB: Value.number({
+    ...INCUS_JOB_RESOURCES.memoryGiB.input,
+    name: i18n('Memory per Job'),
+    required: true,
+    units: 'GiB',
+  }),
+  diskGiB: Value.number({
+    ...INCUS_JOB_RESOURCES.diskGiB.input,
+    name: i18n('Disk per Job'),
+    required: true,
+    units: 'GiB',
+  }),
+})
 
 export const configure = sdk.Action.withInput(
   'configure',
@@ -94,7 +183,7 @@ export const configure = sdk.Action.withInput(
       capacity: sdk.Value.number({
         name: i18n('Concurrent Jobs'),
         description: i18n(
-          'Maximum concurrent assignments. Reusable-workflow jobs run sequentially within each assignment. VMs share one guest-memory pool; a job may wait for memory.',
+          'Maximum concurrent assignments. Reusable-workflow jobs run sequentially within each assignment. Local VMs share one guest-memory pool; a job may wait for memory.',
         ),
         required: true,
         default: 1,
@@ -109,25 +198,32 @@ export const configure = sdk.Action.withInput(
         ),
         default: false,
       }),
-      virtualization: sdk.Value.dynamicToggle(async () => ({
-        name: i18n('Virtualization'),
+      execution: Value.dynamicUnion(async () => ({
+        name: i18n('Execution'),
         description: i18n(
-          'Run each job in a disposable VM with its own guest kernel. Container mode starts faster and uses less memory, but shares the StartOS kernel. VM failures do not switch to container mode.',
+          'Where each job runs. Local VMs and Remote Incus boot a disposable VM with its own guest kernel per job; Local VMs need KVM on this server. Local containers start faster and use less memory, but share the StartOS kernel. Failures never switch modes.',
         ),
-        default: available,
-        disabled: available
-          ? false
-          : i18n(
-              'KVM is unavailable. Save with Virtualization off to explicitly use containers that share the StartOS kernel.',
-            ),
+        default: initialRunnerExecution(available),
+        disabled: available ? false : ['vm'],
+        variants: Variants.of({
+          vm: { name: i18n('Local VMs'), spec: InputSpec.of({}) },
+          container: {
+            name: i18n('Local containers'),
+            spec: InputSpec.of({}),
+          },
+          incus: { name: i18n('Remote Incus'), spec: incusSpec },
+        }),
       })),
     })
   },
-  async ({ effects }) => {
+  async () => {
     const store = await storeJson.read().once()
     if (!store) return null
     const registered = await runnerState.read().once()
     const receipt = await registrationReceipt.read().once()
+    const { fingerprint, connectionId, ...incus } = store.incus
+    // Prefill preserves the saved execution mode when its backend is unavailable.
+    const { execution } = store
     return {
       gitea: store.remoteUrl
         ? { selection: 'remote' as const, value: { url: store.remoteUrl } }
@@ -137,11 +233,21 @@ export const configure = sdk.Action.withInput(
       labels: store.labels,
       capacity: store.capacity,
       emulation: store.emulation,
-      virtualization:
-        (await virtualizationAvailable(effects)) && store.virtualization,
+      execution:
+        execution === 'incus'
+          ? {
+              selection: 'incus' as const,
+              value: {
+                ...incus,
+                url: incus.url || null,
+                storagePool: incus.storagePool || null,
+                network: incus.network || null,
+              },
+            }
+          : { selection: execution, value: {} },
     }
   },
-  async ({ effects, input: { gitea, ...input } }) => {
+  async ({ effects, input: { gitea, execution, ...input } }) => {
     const store = await storeJson.read().once()
     if (!store) throw new Error(i18n('Store not found'))
     const registered = await runnerState.read().once()
@@ -169,13 +275,36 @@ export const configure = sdk.Action.withInput(
         i18n('A fresh registration token is required to register this runner.'),
       )
     }
-    runnerLabels(input)
-    if (
-      runnerBackend(
-        input.virtualization,
-        await virtualizationAvailable(effects),
-      ) === 'vm'
-    ) {
+    const backend = runnerBackend(
+      execution.selection,
+      await virtualizationAvailable(effects),
+    )
+    let incus = {}
+    if (execution.selection === 'incus') {
+      const { token: trustToken, ...settings } = execution.value
+      // SDK 4.1 accepts empty strings in required text fields.
+      if (!settings.project || !settings.profile) {
+        throw new Error(incusNamePattern.description)
+      }
+      const url = incusAddress(settings.url ?? '')
+      const { architecture, ...connection } = await enrollIncus(effects, {
+        url,
+        token: trustToken?.trim() ?? '',
+        project: settings.project,
+        connectionId: store.incus.connectionId,
+      })
+      runnerLabels(input, architecture)
+      incus = {
+        ...settings,
+        ...connection,
+        url,
+        storagePool: settings.storagePool ?? '',
+        network: settings.network ?? '',
+      }
+    } else {
+      runnerLabels(input)
+    }
+    if (backend === 'vm') {
       vmResources(input.capacity)
       await vmDiskSize(effects, input.capacity)
     }
@@ -187,7 +316,8 @@ export const configure = sdk.Action.withInput(
       labels: input.labels,
       capacity: input.capacity,
       emulation: input.emulation,
-      virtualization: input.virtualization,
+      execution: backend,
+      incus,
     })
     return {
       version: '1',

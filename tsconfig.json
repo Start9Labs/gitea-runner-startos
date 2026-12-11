@@ -2,7 +2,7 @@
   "extends": "@start9labs/start-sdk/tsconfig.base.json",
   "include": [
     "startos/**/*.ts",
-    "node_modules/**/startos",
+    "node_modules/gitea-startos/startos",
     "node_modules/forgejo-runner-startos/runtime/**/*.ts"
   ]
 }

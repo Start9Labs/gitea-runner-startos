@@ -7,6 +7,11 @@ import {
   vmJobState,
   vmPreparationState,
   vmPoolState,
+  incusEnv,
+  INCUS_CLEANUP_PROBE,
+  incusCleanupState,
+  INCUS_DIR,
+  INCUS_SUBPATH,
 } from 'forgejo-runner-startos/runtime'
 import { i18n } from './i18n'
 import { sdk } from './sdk'
@@ -37,6 +42,8 @@ import {
   installRootCa,
   installLocalHosts,
   giteaConnection,
+  incusArchitecture,
+  incusCleanup,
 } from './utils'
 
 export const main = sdk.setupMain(async ({ effects }) => {
@@ -61,11 +68,16 @@ export const main = sdk.setupMain(async ({ effects }) => {
   }
   const { url, localHosts } = await giteaConnection(effects, store.remoteUrl)
   const available = await virtualizationAvailable(effects)
-  const backend = runnerBackend(store.virtualization, available)
+  const backend = runnerBackend(store.execution, available)
   const rootCa = await sdk.getRootCa(effects)
   const env = {
     INSTANCE_URL: url,
-    RUNNER_LABELS: runnerLabels(store).join(','),
+    RUNNER_LABELS: runnerLabels(
+      store,
+      backend === 'incus'
+        ? await incusArchitecture(effects, store.incus.connectionId)
+        : undefined,
+    ).join(','),
     RUNNER_DEFAULT_IMAGE: EMULATION_IMAGE,
     RUNNER_REGISTRATION_DIR: '/registration',
     RUNNER_ROOT_CA: ROOT_CA_PATH,
@@ -75,7 +87,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
     effects,
     { imageId: 'main' },
     sdk.Mounts.of().mountVolume({
-      volumeId: 'main',
+      volume: sdk.volumes.main,
       subpath: null,
       mountpoint: DATA_DIR,
       readonly: false,
@@ -84,24 +96,53 @@ export const main = sdk.setupMain(async ({ effects }) => {
   )
   await installRootCa(owner, rootCa)
   await installLocalHosts(owner, localHosts)
-  const base = sdk.Daemons.of(effects).addOneshot('register', {
-    subcontainer: owner,
-    exec: {
-      command: ['/usr/local/bin/entrypoint.sh', 'register'],
-      user: 'root',
-      env: {
-        INSTANCE_URL: env.INSTANCE_URL,
-        RUNNER_LABELS: env.RUNNER_LABELS,
-        RUNNER_NAME: registrationName(store, registered, receipt),
-        RUNNER_TOKEN: pending ? store.registrationToken : '',
-        RUNNER_REGISTRATION_DIR: REGISTRATION_DIR,
-        RUNNER_REGISTRATION_RECEIPT: REGISTRATION_RECEIPT,
-        RUNNER_REGISTRATION_REVISION: String(store.registrationRevision),
-        RUNNER_REGISTRATION_PENDING: String(pending),
+  const cleanup = await incusCleanup(effects, backend, store.capacity)
+  const base = sdk.Daemons.of(effects)
+    .addDaemon('incus-cleanup', () =>
+      cleanup
+        ? {
+            subcontainer: cleanup.subcontainer,
+            exec: {
+              command: ['/usr/local/bin/incus-cleanup.sh', 'serve'],
+              user: 'root',
+              env: cleanup.env,
+            },
+            ready: {
+              display: i18n('Incus VM Cleanup'),
+              fn: async (signal) => {
+                const status = await cleanup.subcontainer.exec(
+                  ['sh', '-ec', INCUS_CLEANUP_PROBE],
+                  { user: 'root', timeout: 5000, abort: signal },
+                )
+                const health = incusCleanupState(
+                  status.exitCode,
+                  String(status.stdout).trim(),
+                )
+                return { ...health, message: i18n(health.message) }
+              },
+            },
+            requires: [],
+          }
+        : null,
+    )
+    .addOneshot('register', {
+      subcontainer: owner,
+      exec: {
+        command: ['/usr/local/bin/entrypoint.sh', 'register'],
+        user: 'root',
+        env: {
+          INSTANCE_URL: env.INSTANCE_URL,
+          RUNNER_LABELS: env.RUNNER_LABELS,
+          RUNNER_NAME: registrationName(store, registered, receipt),
+          RUNNER_TOKEN: pending ? store.registrationToken : '',
+          RUNNER_REGISTRATION_DIR: REGISTRATION_DIR,
+          RUNNER_REGISTRATION_RECEIPT: REGISTRATION_RECEIPT,
+          RUNNER_REGISTRATION_REVISION: String(store.registrationRevision),
+          RUNNER_REGISTRATION_PENDING: String(pending),
+        },
       },
-    },
-    requires: [],
-  })
+      requires: [],
+    })
 
   if (backend === 'container') {
     const controllerPath = './controller/container'
@@ -109,7 +150,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
       effects,
       { imageId: 'main' },
       sdk.Mounts.of().mountVolume({
-        volumeId: 'scratch',
+        volume: sdk.volumes.scratch,
         subpath: './container',
         mountpoint: '/scratch',
         readonly: false,
@@ -121,19 +162,19 @@ export const main = sdk.setupMain(async ({ effects }) => {
       { imageId: 'main' },
       sdk.Mounts.of()
         .mountVolume({
-          volumeId: 'main',
+          volume: sdk.volumes.main,
           subpath: controllerPath,
           mountpoint: '/data',
           readonly: false,
         })
         .mountVolume({
-          volumeId: 'main',
+          volume: sdk.volumes.main,
           subpath: './runner',
           mountpoint: '/registration',
           readonly: true,
         })
         .mountVolume({
-          volumeId: 'scratch',
+          volume: sdk.volumes.scratch,
           subpath: './container',
           mountpoint: '/scratch',
           readonly: false,
@@ -245,74 +286,80 @@ export const main = sdk.setupMain(async ({ effects }) => {
           display: i18n('Container Mode'),
           fn: async () => ({
             result: 'success',
-            message: available
-              ? i18n(
-                  'Virtualization is disabled. Jobs use privileged containers within the service and share the StartOS kernel. Only run trusted workflows.',
-                )
-              : i18n(
-                  'KVM is unavailable. Jobs use containers and share the StartOS kernel.',
-                ),
+            message: i18n(
+              'Local containers are selected. Jobs use privileged containers within the service and share the StartOS kernel. Only run trusted workflows.',
+            ),
           }),
         },
         requires: [],
       })
   }
 
-  const resources = vmResources(store.capacity)
-  const diskGiB = await vmDiskSize(effects, store.capacity)
-  const preparationResources = vmResources(1)
+  const guestMounts = (mounts: ReturnType<typeof sdk.Mounts.of>) =>
+    backend === 'incus'
+      ? mounts.mountVolume({
+          volume: sdk.volumes.main,
+          subpath: INCUS_SUBPATH,
+          mountpoint: INCUS_DIR,
+          readonly: true,
+        })
+      : mounts.mountVolume({
+          volume: sdk.volumes.scratch,
+          subpath: './vm-pool',
+          mountpoint: '/pool',
+          readonly: false,
+        })
   const preparer = sdk.SubContainer.of(
     effects,
     { imageId: 'main' },
-    sdk.Mounts.of()
-      .mountVolume({
-        volumeId: 'scratch',
-        subpath: './vm-images',
-        mountpoint: '/cache',
-        readonly: false,
-      })
-      .mountVolume({
-        volumeId: 'scratch',
-        subpath: './vm-preparation/runtime',
-        mountpoint: '/vm',
-        readonly: false,
-      })
-      .mountVolume({
-        volumeId: 'scratch',
-        subpath: './vm-preparation/control',
-        mountpoint: '/data',
-        readonly: false,
-      }),
+    guestMounts(
+      sdk.Mounts.of()
+        .mountVolume({
+          volume: sdk.volumes.scratch,
+          subpath: './vm-images',
+          mountpoint: '/cache',
+          readonly: false,
+        })
+        .mountVolume({
+          volume: sdk.volumes.scratch,
+          subpath: './vm-preparation/runtime',
+          mountpoint: '/vm',
+          readonly: false,
+        })
+        .mountVolume({
+          volume: sdk.volumes.scratch,
+          subpath: './vm-preparation/control',
+          mountpoint: '/data',
+          readonly: false,
+        }),
+    ),
     'vm-image-preparation',
   )
   await installRootCa(preparer, rootCa)
   await installLocalHosts(preparer, localHosts)
   await preparer.execFail(['rm', '-f', VM_PREPARATION_STATUS], { user: 'root' })
-  const memoryEnv = {
-    VM_POOL_MEMORY_MB: String(resources.memoryMiB),
-    VM_BOOT_MEMORY_MB: String(resources.bootMemoryMiB),
-    VM_MEMORY_BLOCK_MB: String(resources.blockMemoryMiB),
-    VM_MEMORY_DEVICE_ID: resources.memoryDeviceId,
-    VM_CAPACITY: String(store.capacity),
+  let backendEnv: Record<string, string>
+  let preparationEnv: Record<string, string>
+  if (backend === 'incus') {
+    backendEnv = incusEnv(store.incus, 'gitea-runner')
+    preparationEnv = backendEnv
+  } else {
+    const resources = vmResources(store.capacity)
+    const preparationResources = vmResources(1)
+    backendEnv = {
+      VM_POOL_MEMORY_MB: String(resources.memoryMiB),
+      VM_BOOT_MEMORY_MB: String(resources.bootMemoryMiB),
+      VM_MEMORY_BLOCK_MB: String(resources.blockMemoryMiB),
+      VM_MEMORY_DEVICE_ID: resources.memoryDeviceId,
+      VM_CAPACITY: String(store.capacity),
+      VM_DISK_GB: String(await vmDiskSize(effects, store.capacity)),
+      VM_CPU_CORES: String(resources.cpuCores),
+    }
+    preparationEnv = {
+      VM_MEMORY_MB: String(preparationResources.memoryMiB),
+      VM_CPU_CORES: String(preparationResources.cpuCores),
+    }
   }
-  const memoryPool = sdk.SubContainer.of(
-    effects,
-    { imageId: 'main' },
-    sdk.Mounts.of()
-      .mountVolume({
-        volumeId: 'scratch',
-        subpath: './vm-pool',
-        mountpoint: '/pool',
-        readonly: false,
-      })
-      .mountVolume({
-        volumeId: 'scratch',
-        subpath: './vm-workers',
-        mountpoint: '/workers',
-        readonly: true,
-      }),
-    'vm-memory-pool',
-  )
   let daemons = base
     .addOneshot('prepare-vm', {
       subcontainer: preparer,
@@ -320,9 +367,8 @@ export const main = sdk.setupMain(async ({ effects }) => {
         command: ['bash', '/usr/local/bin/prepare-vm.sh'],
         user: 'root',
         env: {
+          ...preparationEnv,
           VM_DOCKER_PORT: '23650',
-          VM_MEMORY_MB: String(preparationResources.memoryMiB),
-          VM_CPU_CORES: String(preparationResources.cpuCores),
           VM_PREPARATION_STATUS,
           RUNNER_ROOT_CA: ROOT_CA_PATH,
         },
@@ -337,10 +383,10 @@ export const main = sdk.setupMain(async ({ effects }) => {
           starting: 1000,
           failure: 5000,
         }),
-        fn: async () => {
+        fn: async (signal) => {
           const status = await preparer.exec(
             ['sh', '-ec', VM_PREPARATION_PROBE],
-            { user: 'root', timeout: 5000 },
+            { user: 'root', timeout: 5000, abort: signal },
           )
           const health = vmPreparationState(
             status.exitCode,
@@ -351,25 +397,47 @@ export const main = sdk.setupMain(async ({ effects }) => {
       },
       requires: [],
     })
-    .addDaemon('memory-pool', {
-      subcontainer: memoryPool,
-      exec: {
-        command: ['python3', '-B', '/usr/local/bin/vm-pool.py', 'serve'],
-        user: 'root',
-        env: memoryEnv,
-      },
-      ready: {
-        display: i18n('Guest Memory Pool'),
-        fn: async () => {
-          const status = await memoryPool.exec(['sh', '-ec', VM_POOL_PROBE], {
-            user: 'root',
-            timeout: 10000,
+    .addDaemon('memory-pool', () => {
+      if (backend !== 'vm') return null
+      const memoryPool = sdk.SubContainer.of(
+        effects,
+        { imageId: 'main' },
+        sdk.Mounts.of()
+          .mountVolume({
+            volume: sdk.volumes.scratch,
+            subpath: './vm-pool',
+            mountpoint: '/pool',
+            readonly: false,
           })
-          const health = vmPoolState(status.exitCode)
-          return { ...health, message: i18n(health.message) }
+          .mountVolume({
+            volume: sdk.volumes.scratch,
+            subpath: './vm-workers',
+            mountpoint: '/workers',
+            readonly: true,
+          }),
+        'vm-memory-pool',
+      )
+      return {
+        subcontainer: memoryPool,
+        exec: {
+          command: ['python3', '-B', '/usr/local/bin/vm-pool.py', 'serve'],
+          user: 'root',
+          env: backendEnv,
         },
-      },
-      requires: ['prepare-vm'],
+        ready: {
+          display: i18n('Guest Memory Pool'),
+          fn: async (signal) => {
+            const status = await memoryPool.exec(['sh', '-ec', VM_POOL_PROBE], {
+              user: 'root',
+              timeout: 10000,
+              abort: signal,
+            })
+            const health = vmPoolState(status.exitCode)
+            return { ...health, message: i18n(health.message) }
+          },
+        },
+        requires: ['prepare-vm'],
+      }
     })
   for (let slot = 0; slot < store.capacity; slot++) {
     const controllerPath = `./controller/workers/${slot}`
@@ -377,43 +445,39 @@ export const main = sdk.setupMain(async ({ effects }) => {
     const worker = sdk.SubContainer.of(
       effects,
       { imageId: 'main' },
-      sdk.Mounts.of()
-        .mountVolume({
-          volumeId: 'scratch',
-          subpath: './vm-pool',
-          mountpoint: '/pool',
-          readonly: false,
-        })
-        .mountVolume({
-          volumeId: 'scratch',
-          subpath: './vm-images',
-          mountpoint: '/base',
-          readonly: true,
-        })
-        .mountVolume({
-          volumeId: 'scratch',
-          subpath: `./vm-workers/${slot}`,
-          mountpoint: '/vm',
-          readonly: false,
-        })
-        .mountVolume({
-          volumeId: 'main',
-          subpath: controllerPath,
-          mountpoint: '/data',
-          readonly: false,
-        })
-        .mountVolume({
-          volumeId: 'main',
-          subpath: './runner',
-          mountpoint: '/registration',
-          readonly: true,
-        }),
+      guestMounts(
+        sdk.Mounts.of()
+          .mountVolume({
+            volume: sdk.volumes.scratch,
+            subpath: './vm-images',
+            mountpoint: '/base',
+            readonly: true,
+          })
+          .mountVolume({
+            volume: sdk.volumes.scratch,
+            subpath: `./vm-workers/${slot}`,
+            mountpoint: '/vm',
+            readonly: false,
+          })
+          .mountVolume({
+            volume: sdk.volumes.main,
+            subpath: controllerPath,
+            mountpoint: '/data',
+            readonly: false,
+          })
+          .mountVolume({
+            volume: sdk.volumes.main,
+            subpath: './runner',
+            mountpoint: '/registration',
+            readonly: true,
+          }),
+      ),
       `vm-worker-${slot}`,
     )
     await installRootCa(worker, rootCa)
     await installLocalHosts(worker, localHosts)
     const rejection = rejectedUuid(controllerPath)
-    const jobHealth = async () => {
+    const jobHealth = async (signal: AbortSignal) => {
       const failure = registrationHealth(
         await runnerState.read().once(),
         await rejection.read().once(),
@@ -421,7 +485,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
       if (failure) return failure
       const status = await worker.exec(
         ['sh', '-ec', vmJobProbe(port, 'gitea-runner')],
-        { user: 'root', timeout: 5000 },
+        { user: 'root', timeout: 5000, abort: signal },
       )
       const health = vmJobState(status.exitCode, String(status.stdout).trim())
       return { ...health, message: i18n(health.message) }
@@ -434,7 +498,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
           user: 'root',
           env: {
             ...env,
-            ...memoryEnv,
+            ...backendEnv,
             VM_SLOT: String(slot),
             VM_GUEST_HOSTNAME: 'gitea-job',
             RUNNER_BEFORE_JOB: '/usr/local/bin/request-vm.sh',
@@ -442,15 +506,13 @@ export const main = sdk.setupMain(async ({ effects }) => {
             RUNNER_EMULATION: String(store.emulation),
             RUNNER_SCRATCH_DIR: '/var/lib/runner-scratch',
             VM_DOCKER_PORT: String(port),
-            VM_DISK_GB: String(diskGiB),
-            VM_CPU_CORES: String(resources.cpuCores),
           },
         },
         ready: {
           display: null,
           gracePeriod: 300000,
-          fn: async () => {
-            const health = await jobHealth()
+          fn: async (signal) => {
+            const health = await jobHealth(signal)
             return health.result === 'loading'
               ? { ...health, result: 'success' }
               : health
@@ -467,8 +529,8 @@ export const main = sdk.setupMain(async ({ effects }) => {
             loading: 1000,
             starting: 1000,
           }),
-          fn: async () => {
-            const health = await jobHealth()
+          fn: async (signal) => {
+            const health = await jobHealth(signal)
             return health.result === 'starting'
               ? { ...health, result: 'loading' }
               : health

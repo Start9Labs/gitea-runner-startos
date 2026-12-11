@@ -1,6 +1,5 @@
 import { FileHelper, VersionInfo, IMPOSSIBLE, z } from '@start9labs/start-sdk'
 import { sdk } from '../sdk'
-import { storeJson } from '../fileModels/store.json'
 import { DATA_DIR, virtualizationAvailable } from '../utils'
 
 export const v_5_2_0_0 = VersionInfo.of({
@@ -134,15 +133,14 @@ export const v_5_2_0_0 = VersionInfo.of({
   },
   migrations: {
     up: async ({ effects }) => {
-      const previous = await FileHelper.json(
+      const store = FileHelper.json(
         { base: sdk.volumes.main, subpath: './store.json' },
         z.looseObject({
           virtualization: z.boolean().optional().catch(undefined),
         }),
       )
-        .read()
-        .once()
-      await storeJson.merge(effects, {
+      const previous = await store.read().once()
+      await store.merge(effects, {
         virtualization:
           previous?.virtualization ?? (await virtualizationAvailable(effects)),
       })
@@ -150,7 +148,7 @@ export const v_5_2_0_0 = VersionInfo.of({
         effects,
         { imageId: 'main' },
         sdk.Mounts.of().mountVolume({
-          volumeId: 'main',
+          volume: sdk.volumes.main,
           subpath: null,
           mountpoint: DATA_DIR,
           readonly: false,
