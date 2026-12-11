@@ -166,23 +166,28 @@ export async function giteaConnection(
       ),
     )
   }
+  const url = `http://${bridge}`
+  const bridgeHostname = new URL(url).hostname
   const osIp = await sdk.getOsIp(effects)
   const localHosts = await sdk.host
     .get(effects, { packageId: 'gitea', hostId: giteaHostId }, (host) =>
       [
-        ...new Set(
-          Object.values(host?.bindings[uiPort]?.interfaces ?? {})
+        ...new Set([
+          bridgeHostname,
+          ...Object.values(host?.bindings[uiPort]?.interfaces ?? {})
             .flatMap((iface) =>
               iface.addressInfo
                 .filter({ kind: 'mdns' })
                 .format('hostname-info'),
             )
-            .map((address) => `${address.hostname}:${osIp}`),
-        ),
-      ].sort(),
+            .map(({ hostname }) => hostname),
+        ]),
+      ]
+        .sort()
+        .map((hostname) => `${hostname}:${osIp}`),
     )
     .const()
-  return { url: `http://${bridge}`, localHosts }
+  return { url, localHosts }
 }
 
 export function runnerBackend(execution: Execution, available: boolean) {
@@ -230,7 +235,7 @@ function incusSubcontainer<T>(
     effects,
     { imageId: 'main' },
     sdk.Mounts.of().mountVolume({
-      volumeId: 'main',
+      volume: sdk.volumes.main,
       subpath,
       mountpoint: INCUS_DIR,
       readonly,
@@ -304,7 +309,7 @@ export async function vmDiskSize(
     effects,
     { imageId: 'main' },
     sdk.Mounts.of().mountVolume({
-      volumeId: 'scratch',
+      volume: sdk.volumes.scratch,
       subpath: null,
       mountpoint: SCRATCH_DIR,
       readonly: false,
@@ -330,13 +335,13 @@ export async function vmDiskSize(
 function incusRecordMounts() {
   return sdk.Mounts.of()
     .mountVolume({
-      volumeId: 'scratch',
+      volume: sdk.volumes.scratch,
       subpath: './vm-workers',
       mountpoint: '/workers',
       readonly: false,
     })
     .mountVolume({
-      volumeId: 'scratch',
+      volume: sdk.volumes.scratch,
       subpath: './vm-preparation/runtime',
       mountpoint: '/preparation',
       readonly: false,
@@ -367,7 +372,7 @@ export async function incusCleanup(
     effects,
     { imageId: 'main' },
     incusRecordMounts().mountVolume({
-      volumeId: 'main',
+      volume: sdk.volumes.main,
       subpath: INCUS_SUBPATH,
       mountpoint: INCUS_DIR,
       readonly: true,

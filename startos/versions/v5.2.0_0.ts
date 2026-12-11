@@ -148,7 +148,7 @@ export const v_5_2_0_0 = VersionInfo.of({
         effects,
         { imageId: 'main' },
         sdk.Mounts.of().mountVolume({
-          volumeId: 'main',
+          volume: sdk.volumes.main,
           subpath: null,
           mountpoint: DATA_DIR,
           readonly: false,
