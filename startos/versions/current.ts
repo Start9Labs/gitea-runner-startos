@@ -1,4 +1,4 @@
-import { VersionInfo, IMPOSSIBLE } from '@start9labs/start-sdk'
+import { VersionInfo } from '@start9labs/start-sdk'
 
 export const current = VersionInfo.of({
   version: '6.2.1:1',
@@ -14,8 +14,5 @@ export const current = VersionInfo.of({
     fr_FR:
       "Les conteneurs de tâche joignent désormais les conteneurs `services:` d'un workflow par leur nom, comme avec Gitea Runner d'origine.",
   },
-  migrations: {
-    up: async ({ effects }) => {},
-    down: IMPOSSIBLE,
-  },
+  migrations: {},
 })
