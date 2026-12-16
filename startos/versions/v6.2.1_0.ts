@@ -14,8 +14,5 @@ export const v_6_2_1_0 = VersionInfo.of({
     fr_FR:
       "Gitea Runner mis à jour vers 6.2.1. Les tâches qui utilisent Docker via SSH ne perdent plus leur connexion à la fin d'une étape sur l'hôte. Notes complètes : https://gitea.com/gitea/runner/releases/tag/v6.2.1",
   },
-  migrations: {
-    up: async ({ effects }) => {},
-    down: IMPOSSIBLE,
-  },
+  migrations: { down: IMPOSSIBLE },
 })

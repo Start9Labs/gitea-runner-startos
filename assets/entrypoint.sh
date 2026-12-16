@@ -108,11 +108,11 @@ run_controller() {
   if [ -n "${RUNNER_BEFORE_JOB:-}" ]; then
     gitea-runner --config "$config" config set runner.before_job "$RUNNER_BEFORE_JOB"
   fi
-  local hosts options engine_resolv=/run/startos-runner/engine-resolv.conf
+  local hosts options resolver_source=/etc/resolv.conf engine_resolv=/run/startos-runner/engine-resolv.conf
   hosts=$(jq -er 'if type != "array" or any(.[]; type != "string" or (test("^[A-Za-z0-9][A-Za-z0-9.-]*:[0-9.]+$") | not)) then error("Invalid local host mapping") else map(" --add-host " + .) | join("") end' <<< "${RUNNER_LOCAL_HOSTS:-[]}")
-  # Job containers keep the job network's Docker resolver for service aliases; the engine's resolver file only seeds nested Docker daemons.
-  options="--volume $RUNNER_SCRATCH_DIR:/root/setup-docker-action --volume /etc/resolv.conf:$engine_resolv:ro$hosts"
-  local -a volumes=("$RUNNER_SCRATCH_DIR" /etc/resolv.conf)
+  # Preserve Docker's job-network resolver for service aliases.
+  options="--volume $RUNNER_SCRATCH_DIR:/root/setup-docker-action --volume $resolver_source:$engine_resolv:ro$hosts"
+  local -a volumes=("$RUNNER_SCRATCH_DIR" "$resolver_source:ro")
   if [[ "$DOCKER_HOST" = tcp://* ]]; then
     options+=' --volume /var/run/docker.sock:/var/run/docker.sock'
     volumes+=(/var/run/docker.sock)
