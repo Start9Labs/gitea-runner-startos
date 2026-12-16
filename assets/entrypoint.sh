@@ -119,7 +119,6 @@ run_controller() {
   fi
   gitea-runner --config "$config" config set container.options "$options"
   gitea-runner --config "$config" config set container.valid_volumes "${volumes[@]}"
-  export RUNNER_ENGINE_RESOLV_CONF=$engine_resolv
   source /usr/local/libexec/runner-docker-client.sh
   cd "$data"
   local log="$data/run/daemon.log" pid tee_pid status=0
