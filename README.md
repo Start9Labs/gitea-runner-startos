@@ -71,7 +71,7 @@ Durable settings and identity live in `main`; rebuildable execution data lives i
 | `scratch/vm-pool`                          | `/pool` for broker and workers                                                                                  |
 | `scratch/vm-workers/N`                     | Disposable `/vm` disk, seed, guest transport and QEMU state                                                     |
 
-Guest Docker bind paths resolve inside the guest. Container mode instead permits the service's job-scratch directory and resolver file; it does not authorize arbitrary controller paths. Job containers in container mode are privileged and share the StartOS kernel, making that mode suitable only for trusted workflows.
+Guest Docker bind paths resolve inside the guest. Container mode instead permits the service's job-scratch directory; it does not authorize arbitrary controller paths. Job containers keep the resolver Docker gives the job network, so workflow `services:` resolve by name; the package must not bind a resolver file over it. Job containers in container mode are privileged and share the StartOS kernel, making that mode suitable only for trusted workflows.
 
 ## File Models
 

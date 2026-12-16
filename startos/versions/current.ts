@@ -11,18 +11,18 @@ const legacyStore = FileHelper.json(
 )
 
 export const current = VersionInfo.of({
-  version: '6.2.0:1',
+  version: '6.2.0:2',
   releaseNotes: {
     en_US:
-      'Jobs can now run in disposable VMs on a remote Incus server. Configure replaces the Virtualization switch with an Execution choice: Local VMs, Local containers or Remote Incus. Existing settings keep their mode. With Local VMs, the first job after updating waits while the VM image is prepared again. A health check no longer hangs, which could prevent the runner from stopping or restarting. For a local Gitea instance, URLs the runner passes to workflows, including `GITHUB_SERVER_URL`, now use `startos.internal` instead of the bridge IP.',
+      "Job containers now reach a workflow's `services:` containers by name, as with upstream Gitea Runner.",
     es_ES:
-      'Los trabajos ahora pueden ejecutarse en máquinas virtuales desechables en un servidor Incus remoto. Configurar sustituye el interruptor Virtualización por una opción de Ejecución: VM locales, Contenedores locales o Incus remoto. La configuración existente conserva su modo. Con VM locales, el primer trabajo tras la actualización espera mientras se vuelve a preparar la imagen de la VM. Una comprobación de estado ya no se bloquea, lo que podía impedir detener o reiniciar el ejecutor. Para una instancia local de Gitea, las URL que el ejecutor pasa a los flujos de trabajo, como `GITHUB_SERVER_URL`, ahora usan `startos.internal` en lugar de la IP del puente de red.',
+      'Los contenedores de trabajo ahora acceden por nombre a los contenedores de `services:` de un flujo de trabajo, como en Gitea Runner original.',
     de_DE:
-      'Jobs können jetzt in Einweg-VMs auf einem entfernten Incus-Server laufen. Konfigurieren ersetzt den Schalter Virtualisierung durch eine Auswahl unter Ausführung: Lokale VMs, Lokale Container oder Entferntes Incus. Bestehende Einstellungen behalten ihren Modus. Mit lokalen VMs wartet der erste Job nach dem Update, während das VM-Image neu vorbereitet wird. Eine Statusprüfung hängt nicht mehr, was das Stoppen oder Neustarten des Runners verhindern konnte. Bei einer lokalen Gitea-Instanz enthalten die vom Runner an Workflows übergebenen URLs wie `GITHUB_SERVER_URL` nun `startos.internal` statt der IP-Adresse der Netzwerkbrücke.',
+      'Job-Container erreichen die `services:`-Container eines Workflows jetzt über ihren Namen, wie beim ursprünglichen Gitea Runner.',
     pl_PL:
-      'Zadania mogą teraz działać w jednorazowych maszynach wirtualnych na zdalnym serwerze Incus. Konfiguracja zastępuje przełącznik Wirtualizacja wyborem Wykonanie: Lokalne VM, Lokalne kontenery lub Zdalny Incus. Istniejące ustawienia zachowują swój tryb. W przypadku lokalnych VM pierwsze zadanie po aktualizacji czeka, aż obraz maszyny wirtualnej zostanie ponownie przygotowany. Kontrola stanu już się nie zawiesza, co mogło uniemożliwić zatrzymanie lub ponowne uruchomienie runnera. W przypadku lokalnej instancji Gitea adresy URL przekazywane do przepływów pracy, w tym `GITHUB_SERVER_URL`, używają teraz nazwy `startos.internal` zamiast adresu IP mostu sieciowego.',
+      'Kontenery zadań łączą się teraz z kontenerami `services:` przepływu pracy po nazwie, tak jak w oryginalnym Gitea Runner.',
     fr_FR:
-      "Les tâches peuvent désormais s'exécuter dans des VM jetables sur un serveur Incus distant. Configurer remplace l'interrupteur Virtualisation par un choix d'Exécution : VM locales, Conteneurs locaux ou Incus distant. Les réglages existants conservent leur mode. Avec les VM locales, la première tâche après la mise à jour attend que l'image de la VM soit de nouveau préparée. Un contrôle d'état ne se bloque plus, ce qui pouvait empêcher l'arrêt ou le redémarrage du runner. Pour une instance Gitea locale, les URL transmises par le runner aux workflows, dont `GITHUB_SERVER_URL`, utilisent désormais `startos.internal` au lieu de l'adresse IP du pont réseau.",
+      "Les conteneurs de tâche joignent désormais les conteneurs `services:` d'un workflow par leur nom, comme avec Gitea Runner d'origine.",
   },
   migrations: {
     up: async ({ effects }) => {

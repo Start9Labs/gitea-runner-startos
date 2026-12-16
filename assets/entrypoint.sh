@@ -110,8 +110,9 @@ run_controller() {
   fi
   local hosts options
   hosts=$(jq -er 'if type != "array" or any(.[]; type != "string" or (test("^[A-Za-z0-9][A-Za-z0-9.-]*:[0-9.]+$") | not)) then error("Invalid local host mapping") else map(" --add-host " + .) | join("") end' <<< "${RUNNER_LOCAL_HOSTS:-[]}")
-  options="--volume $RUNNER_SCRATCH_DIR:/root/setup-docker-action --volume /etc/resolv.conf:/etc/resolv.conf:ro$hosts"
-  local -a volumes=("$RUNNER_SCRATCH_DIR" /etc/resolv.conf)
+  # Job containers keep the job network's Docker resolver; workflow services resolve through it.
+  options="--volume $RUNNER_SCRATCH_DIR:/root/setup-docker-action$hosts"
+  local -a volumes=("$RUNNER_SCRATCH_DIR")
   if [[ "$DOCKER_HOST" = tcp://* ]]; then
     options+=' --volume /var/run/docker.sock:/var/run/docker.sock'
     volumes+=(/var/run/docker.sock)
