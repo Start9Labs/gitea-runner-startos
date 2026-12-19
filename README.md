@@ -71,7 +71,7 @@ Durable settings and identity live in `main`; rebuildable execution data lives i
 | `scratch/vm-pool`                          | `/pool` for broker and workers                                                                                  |
 | `scratch/vm-workers/N`                     | Disposable `/vm` disk, seed, guest transport and QEMU state                                                     |
 
-Guest Docker bind paths resolve inside the guest. Container mode instead permits the service's job-scratch directory; it does not authorize arbitrary controller paths. Job containers keep the resolver Docker gives the job network, which resolves workflow `services:` by name; never bind a resolver file over `/etc/resolv.conf`. A Docker daemon started inside a job inherits only that loopback resolver, and its default bridge falls back to 8.8.8.8 and 8.8.4.4, which StartOS drops. Every job engine therefore runs the shared runtime's `dns-fallback.sh` before Docker starts, which DNATs IPv4 DNS aimed at those two addresses to the engine's upstream nameserver. DNS settings a workflow sets for other servers are untouched. Job containers in container mode are privileged and share the StartOS kernel, making that mode suitable only for trusted workflows.
+Guest Docker bind paths resolve inside the guest. Container mode instead permits the service's job-scratch directory; it does not authorize arbitrary controller paths. Job containers in container mode are privileged and share the StartOS kernel, making that mode suitable only for trusted workflows.
 
 ## File Models
 
@@ -94,6 +94,8 @@ Gitea is an optional dependency, enabled while **Gitea Instance** is **This serv
 No user-facing interface is exposed. Controllers connect to a local Gitea over its HTTP bridge or a remote Gitea at its configured URL, and to action/image sources; guest Docker endpoints are loopback mTLS endpoints for their controller, not advertised interfaces.
 
 An Incus server must be reachable from this server at its API address. Configure decodes the `incus config trust add` token, probes its addresses (or the entered **Incus Address**) and enrolls this package's client certificate through the first one that answers; the server certificate must match the token's fingerprint. An `https://` address without a port uses 443, a bare host 8443. Incus job VMs need outbound internet access through their profile or network, and reach a local Gitea only when the Incus server's network can route to this server.
+
+Job containers keep Docker's job-network resolver for workflow `services:` names. The package must not bind over `/etc/resolv.conf`. A nested daemon's default bridge drops the job's loopback resolver and uses Docker's public fallback. Before Docker starts, the shared runtime's `dns-fallback.sh` redirects IPv4 DNS packets addressed to the fallback servers through the job engine's DNS.
 
 The public StartOS root CA is installed in controllers, preparers and engines. Job initialization validates CA-only PEM, installs system trust as root before actions, and supplies Node trust through the shared job environment. When **This server** is selected, local Gitea aliases are installed in controller and engine rootfs as well as job containers, retaining the real HTTPS hostname and verification for action-source clones and job requests. An unrelated certificate authority is not trusted. Arbitrary Docker action images still own their system trust and DNS configuration; the package does not rewrite their images or disable TLS verification.
 
