@@ -46,6 +46,10 @@ Enable **Enable Emulation** in Configure to add the other CPU architecture's lab
 
 Use a version-pinned checkout action, such as [actions/checkout](https://github.com/actions/checkout) or [taiki-e/checkout-action](https://github.com/taiki-e/checkout-action) (without Node). Follow that action's requirements for Git, Node and SSH in your job image. Ordinary jobs receive this server's public StartOS certificate trust and, when using Gitea on this device, routing for Gitea's local hostname. A remote Gitea's address must also be reachable from job containers. If you use a custom Docker action image, provide its required certificate trust and DNS configuration in that image or workflow. Do not disable certificate verification to work around a failing connection.
 
+### Workflow DNS
+
+Containers listed under a job's `services:` are reachable by service name from the job. If a workflow starts a second Docker daemon, the runner sends IPv4 DNS queries for Docker's fallback addresses (`8.8.8.8` and `8.8.4.4`) to the job engine's DNS. This includes workflows that specify either address explicitly. With **Remote Incus**, the job engine uses the guest's DNS configuration, not the StartOS server's.
+
 ### Choosing container mode
 
 **Local containers** reduce startup cost but remove the separate guest-kernel boundary: privileged job containers share the StartOS kernel. A VM boot or provisioning failure does not switch an assignment to container mode. If KVM becomes unavailable while **Local VMs** is selected, the runner stops serving jobs and raises a critical Configure task. Restore KVM access, or explicitly choose another execution mode. Registration is preserved. Inspect the failed slot's logs before retrying.

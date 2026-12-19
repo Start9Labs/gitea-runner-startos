@@ -1,21 +1,18 @@
-import { VersionInfo, IMPOSSIBLE } from '@start9labs/start-sdk'
+import { VersionInfo } from '@start9labs/start-sdk'
 
 export const current = VersionInfo.of({
-  version: '6.2.1:0',
+  version: '6.2.1:1',
   releaseNotes: {
     en_US:
-      'Updated Gitea Runner to 6.2.1. Jobs that use Docker over SSH no longer lose their connection when a host step ends. Full notes: https://gitea.com/gitea/runner/releases/tag/v6.2.1',
+      "Job containers now reach a workflow's `services:` containers by name, as with upstream Gitea Runner. After updating, Local VMs and Remote Incus prepare their guest image again before running jobs.",
     es_ES:
-      'Gitea Runner actualizado a 6.2.1. Los trabajos que usan Docker a través de SSH ya no pierden la conexión cuando termina un paso en el host. Notas completas: https://gitea.com/gitea/runner/releases/tag/v6.2.1',
+      'Los contenedores de trabajo ahora acceden por nombre a los contenedores de `services:` de un flujo de trabajo, como en Gitea Runner original. Tras actualizar, los modos VM locales e Incus remoto vuelven a preparar la imagen de la VM antes de ejecutar trabajos.',
     de_DE:
-      'Gitea Runner auf 6.2.1 aktualisiert. Jobs, die Docker über SSH nutzen, verlieren ihre Verbindung nicht mehr, wenn ein Host-Schritt endet. Vollständige Hinweise: https://gitea.com/gitea/runner/releases/tag/v6.2.1',
+      'Job-Container erreichen die `services:`-Container eines Workflows jetzt über ihren Namen, wie beim ursprünglichen Gitea Runner. Nach dem Update wird das VM-Image bei lokalen VMs und entferntem Incus erneut vorbereitet, bevor Jobs ausgeführt werden.',
     pl_PL:
-      'Zaktualizowano Gitea Runner do wersji 6.2.1. Zadania korzystające z Dockera przez SSH nie tracą już połączenia po zakończeniu kroku na hoście. Pełne informacje: https://gitea.com/gitea/runner/releases/tag/v6.2.1',
+      'Kontenery zadań łączą się teraz z kontenerami `services:` przepływu pracy po nazwie, tak jak w oryginalnym Gitea Runner. Po aktualizacji tryby Lokalne VM i Zdalny Incus ponownie przygotowują obraz maszyny wirtualnej przed uruchomieniem zadań.',
     fr_FR:
-      "Gitea Runner mis à jour vers 6.2.1. Les tâches qui utilisent Docker via SSH ne perdent plus leur connexion à la fin d'une étape sur l'hôte. Notes complètes : https://gitea.com/gitea/runner/releases/tag/v6.2.1",
+      "Les conteneurs de tâche joignent désormais les conteneurs `services:` d'un workflow par leur nom, comme avec Gitea Runner d'origine. Après la mise à jour, les modes VM locales et Incus distant préparent de nouveau l'image de la VM avant d'exécuter les tâches.",
   },
-  migrations: {
-    up: async ({ effects }) => {},
-    down: IMPOSSIBLE,
-  },
+  migrations: {},
 })
